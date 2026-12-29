@@ -1,0 +1,9 @@
+node_modules/
+client/dist/
+client/build/
+.env
+.env.*
+!.env.example
+.blur-files/
+test-results/
+*.log

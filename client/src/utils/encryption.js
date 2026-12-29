@@ -1,127 +1,83 @@
-export async function generateKeyPair() {
-  const keyPair = await window.crypto.subtle.generateKey(
-    { name: "ECDH", namedCurve: "P-256" },
-    true,
-    ["deriveKey", "deriveBits"]
-  );
-  
-  const publicKeyJwk = await window.crypto.subtle.exportKey("jwk", keyPair.publicKey);
-  
-  return {
-    privateKey: keyPair.privateKey,
-    publicKey: keyPair.publicKey,
-    publicKeyJwk
-  };
+function keyStore(value) {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('blur-private', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('keys')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const tx = db.transaction('keys', 'readwrite'),
+        store = tx.objectStore('keys')
+      const op =
+        value === null
+          ? store.clear()
+          : value
+            ? store.put(value, 'current')
+            : store.get('current')
+      tx.oncomplete = () => {
+        db.close()
+        resolve(op.result)
+      }
+      tx.onabort = () => reject(tx.error)
+    }
+  })
 }
-
-export async function getGlobalSharedSecret() {
-  const rawKey = new TextEncoder().encode("GlobalSecret123!"); // 16 bytes = 128 bit
-  return await window.crypto.subtle.importKey(
-    "raw",
-    rawKey,
-    { name: "AES-GCM" },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-
-export async function deriveSharedSecret(privateKey, publicKeyJwk) {
-  // Import the other user's public key
-  const publicKey = await window.crypto.subtle.importKey(
-    "jwk",
-    publicKeyJwk,
-    { name: "ECDH", namedCurve: "P-256" },
-    true,
-    []
-  );
-
-  // Derive AES-GCM shared secret
-  return await window.crypto.subtle.deriveKey(
-    {
-      name: "ECDH",
-      public: publicKey
-    },
-    privateKey,
-    {
-      name: "AES-GCM",
-      length: 128
-    },
-    false, // Don't allow exporting the shared secret
-    ["encrypt", "decrypt"]
-  );
-}
-
-// Convert ArrayBuffer to Base64
-function bufferToBase64(buffer) {
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return window.btoa(binary);
-}
-
-// Convert Base64 to ArrayBuffer
-function base64ToBuffer(base64) {
-  const binary_string = window.atob(base64);
-  const len = binary_string.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary_string.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-export async function encryptText(text, sharedKey) {
-  if (!text) return text;
-  
-  const encoder = new TextEncoder();
-  const data = encoder.encode(text);
-  
-  // Generate a random initialization vector
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  
-  const ciphertext = await window.crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv: iv
-    },
-    sharedKey,
-    data
-  );
-  
-  // Combine IV and Ciphertext, then convert to Base64
-  const payload = new Uint8Array(iv.length + ciphertext.byteLength);
-  payload.set(iv, 0);
-  payload.set(new Uint8Array(ciphertext), iv.length);
-  
-  return bufferToBase64(payload.buffer);
-}
-
-export async function decryptText(encryptedBase64, sharedKey) {
-  if (!encryptedBase64) return encryptedBase64;
-  
+const encode = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+const algorithm = { name: 'ECDH', namedCurve: 'P-256' }
+export const forget = () => keyStore(null).catch(() => {})
+export async function generate() {
   try {
-    const payloadBuffer = base64ToBuffer(encryptedBase64);
-    const payload = new Uint8Array(payloadBuffer);
-    
-    // Extract IV (first 12 bytes) and ciphertext
-    const iv = payload.slice(0, 12);
-    const ciphertext = payload.slice(12);
-    
-    const decryptedBuffer = await window.crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: iv
-      },
-      sharedKey,
-      ciphertext
-    );
-    
-    const decoder = new TextDecoder();
-    return decoder.decode(decryptedBuffer);
-  } catch (err) {
-    console.error("Decryption failed:", err);
-    return "[Encrypted Message]";
+    const pair = await crypto.subtle.generateKey(algorithm, false, [
+      'deriveKey',
+    ])
+    const pub = encode(await crypto.subtle.exportKey('spki', pair.publicKey))
+    await keyStore({ pub, key: pair.privateKey })
+    return pub
+  } catch {
+    return null
+  }
+}
+export async function shared(pub, peer) {
+  const own = await keyStore()
+  if (!pub || own?.pub !== pub || !peer)
+    throw Error('Private keys unavailable in this browser')
+  const publicKey = await crypto.subtle.importKey(
+    'spki',
+    decode(peer),
+    algorithm,
+    false,
+    [],
+  )
+  return crypto.subtle.deriveKey(
+    { name: 'ECDH', public: publicKey },
+    own.key,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  )
+}
+export async function encrypt(key, text) {
+  if (!text) return ''
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const bytes = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(text),
+  )
+  return encode([...iv, ...new Uint8Array(bytes)])
+}
+export async function decrypt(key, text) {
+  if (!text) return ''
+  try {
+    const bytes = decode(text)
+    return new TextDecoder().decode(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: bytes.slice(0, 12) },
+        key,
+        bytes.slice(12),
+      ),
+    )
+  } catch {
+    return 'Unable to decrypt this message'
   }
 }

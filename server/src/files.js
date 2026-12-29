@@ -1,0 +1,133 @@
+import fs from 'node:fs/promises'
+import { createWriteStream, createReadStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { join, extname } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileTypeFromFile } from 'file-type'
+import { config } from './config.js'
+import { pool, transaction, row, check, Fault, limit, log } from './db.js'
+import { uuid, access, visible } from './chat.js'
+const path = (id) => join(config.fileRoot, uuid.parse(id))
+export const storage = {
+  ready: () =>
+    fs.access(config.fileRoot, fs.constants.R_OK | fs.constants.W_OK),
+  init: () => fs.mkdir(config.fileRoot, { recursive: true, mode: 0o700 }),
+  put: (id, req) =>
+    pipeline(req, createWriteStream(path(id), { flags: 'wx', mode: 0o600 })),
+  get: (id) => createReadStream(path(id)),
+  remove: (id) => fs.rm(path(id), { force: true }),
+}
+async function inspect(id, name) {
+  const ext = extname(name)
+    .toLowerCase()
+    .slice(1)
+    .replace(/^jpeg$/, 'jpg')
+  let mime
+  if (['txt', 'csv', 'md'].includes(ext)) {
+    const text = await fs.readFile(path(id), 'utf8')
+    check(!/[\u0000-\u0008\uFFFD]/.test(text), 'Invalid text file', 400)
+    mime = 'text/plain'
+  } else {
+    check(
+      'pdf docx xlsx pptx zip gz mp3 wav ogg mp4 webm png jpg webp gif'
+        .split(' ')
+        .includes(ext),
+      'Unsupported format',
+      400,
+    )
+    const detected = await fileTypeFromFile(path(id)).catch(() => null)
+    check(detected?.ext === ext, 'File type mismatch', 400)
+    mime = detected.mime
+  }
+  if (config.scanner)
+    await promisify(execFile)(config.scanner, [path(id)], {
+      timeout: 30000,
+      maxBuffer: 4096,
+    }).catch(() => {
+      throw new Fault('Scan failed or file rejected', 422)
+    })
+  return mime
+}
+let active = 0
+export async function upload(req, res) {
+  const u = req.user,
+    room = req.query.room,
+    name = req.query.name,
+    bytes = Number(req.headers['content-length'])
+  check(
+    typeof name === 'string' && name.length <= 160 && !/[\\/\p{C}]/u.test(name),
+    'Invalid filename',
+    400,
+  )
+  check(
+    bytes > 0 && bytes <= config.maxFile && !req.headers['transfer-encoding'],
+    'Invalid file size',
+    413,
+  )
+  await access(u, room)
+  await limit('files' + u.id, 30)
+  check(active < 12, 'Upload queue full', 503)
+  active++
+  let file
+  try {
+    file = await transaction(async (db) => {
+      await db.query('SELECT id FROM members WHERE id=$1 FOR UPDATE', [u.id])
+      const space = await row(
+        'SELECT coalesce(sum(bytes),0) used,count(*) n FROM files WHERE owner=$1 AND expires>now()',
+        [u.id],
+        db,
+      )
+      check(
+        Number(space.used) + bytes <= config.quota && space.n < 100,
+        'Quota exceeded',
+        413,
+      )
+      return row(
+        'INSERT INTO files(owner,room,name,bytes) VALUES($1,$2,$3,$4) RETURNING id',
+        [u.id, room, name, bytes],
+        db,
+      )
+    })
+    await storage.put(file.id, req)
+    const mime = await inspect(file.id, name)
+    await pool.query('UPDATE files SET mime=$1 WHERE id=$2', [mime, file.id])
+    res.json({ ...file, mime, name, bytes })
+  } catch (err) {
+    if (file)
+      await pool.query('UPDATE files SET expires=now() WHERE id=$1', [file.id])
+    throw err
+  } finally {
+    active--
+  }
+}
+export async function download(req, res) {
+  const f = await row(
+    `SELECT f.* FROM files f LEFT JOIN messages m ON m.id=f.message WHERE f.id=$2 AND f.mime IS NOT NULL AND f.expires>now() AND (f.owner=$1 OR (m.expires>now() AND ${visible}))`,
+    [req.user.id, uuid.parse(req.params.id)],
+  )
+  check(f)
+  await access(req.user, f.room)
+  res
+    .attachment(f.name)
+    .type('application/octet-stream')
+    .set('Content-Length', String(f.bytes))
+  await pipeline(storage.get(f.id), res)
+}
+export async function cleanup() {
+  const files = await pool.query(
+    'SELECT id FROM files WHERE expires<=now() LIMIT 200',
+  )
+  for (const { id } of files.rows) {
+    try {
+      await storage.remove(id)
+      await pool.query('DELETE FROM files WHERE id=$1 AND expires<=now()', [id])
+    } catch {
+      log('cleanup_retry')
+    }
+  }
+  await pool.query(`DELETE FROM messages WHERE expires<=now();DELETE FROM dialogs WHERE expires<=now();
+ DELETE FROM public_rooms WHERE expires<=now(); DELETE FROM limits WHERE expires<=now();DELETE FROM vouchers WHERE expires<=now();
+ DELETE FROM members p WHERE expires<=now() AND NOT EXISTS(SELECT FROM files WHERE owner=p.id)
+ AND NOT EXISTS(SELECT FROM reports WHERE actor=p.id) AND NOT EXISTS(SELECT FROM messages WHERE sender=p.id)`)
+}

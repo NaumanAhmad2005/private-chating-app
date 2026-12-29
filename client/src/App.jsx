@@ -1,876 +1,816 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChatProvider, useChat } from './context/ChatContext';
-import { useSocket } from './hooks/useSocket';
-import { RulesModal } from './components/RulesModal';
-import { UsersSidebar } from './components/UsersSidebar';
-import { ChatPanel } from './components/ChatPanel';
-import { MessageInput } from './components/MessageInput';
-import { DMModal } from './components/DMModal';
-import { generateUsername, generateAvatarSeed } from './utils/usernameGenerator';
-import { generateKeyPair, deriveSharedSecret, getGlobalSharedSecret, encryptText, decryptText } from './utils/encryption';
-import { ClientEvents, ServerEvents } from './events';
-
-// Socket event constants (client-side)
-const ClientEventsLocal = {
-  JOIN: 'user:join',
-  LEAVE: 'user:leave',
-  MESSAGE_SEND: 'message:send',
-  DM_CREATE: 'dm:create',
-  DM_SEND: 'dm:send',
-  DM_CLOSE: 'dm:close',
-  DM_READ: 'dm:read',
-  TYPING_START: 'typing:start',
-  TYPING_STOP: 'typing:stop',
-};
-
-const ServerEventsLocal = {
-  USER_JOINED: 'user:joined',
-  USER_LEFT: 'user:left',
-  USERS_LIST: 'users:list',
-  MESSAGE_NEW: 'message:new',
-  DM_CREATED: 'dm:created',
-  DM_RECEIVED: 'dm:received',
-  DM_INVITED: 'dm:invited',
-  DM_CLOSED: 'dm:closed',
-  DM_READ: 'dm:read',
-  DM_PARTNER_LEFT: 'dm:partner:left',
-  DM_PARTNER_REJOINED: 'dm:partner:rejoined',
-  TYPING_UPDATE: 'typing:update',
-  ERROR: 'error',
-};
-
-function ChatApp() {
-  const {
-    user,
-    setUser,
-    hasAcceptedRules,
-    acceptRules,
-    users,
-    addUser,
-    removeUser,
-    updateUsers,
-    messages,
-    addGlobalMessage,
-    setInitialMessages,
-    activeDM,
-    openDM,
-    closeDM,
-    addDMMessage,
-    getDMMessages,
-    typingUsers,
-    setTypingUser,
-    removeTypingUser,
-    activeChats,
-    setActiveChats,
-    addOrUpdateChat,
-    updateActiveChat,
-    removeChat,
-    setDmMessages,
-  } = useChat();
-
-  const [showDM, setShowDM] = useState(false);
-  const [unreadCounts, setUnreadCounts] = useState({});
-  const [globalReplyTo, setGlobalReplyTo] = useState(null);
-  const [dmInvitation, setDmInvitation] = useState(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false); // mobile sidebar drawer
-  const [isDark, setIsDark] = useState(() => {
-    // Persist theme choice in localStorage
-    const saved = localStorage.getItem('chat_theme');
-    const dark = saved !== 'light';
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    return dark;
-  });
-  const typingTimeoutRef = useRef(null);
-  const activeChatsRef = useRef(activeChats);
-  const activeDMRef = useRef(activeDM);
-  const userRef = useRef(user);
-  const emitRef = useRef(null);
-
-  // E2EE Keys state
-  const [keyPair, setKeyPair] = useState(null);
-  const keyPairRef = useRef(null);
-  const sharedSecretsRef = useRef(new Map());
-  const globalSecretRef = useRef(null);
-
+import React, { useEffect, useState, useRef } from 'react'
+import {
+  ArrowRight,
+  KeyRound,
+  UserPlus,
+  ArrowLeft,
+  Globe2,
+  Users,
+  Settings,
+  Hash,
+  Plus,
+  Bell,
+  ShieldCheck,
+  LockKeyhole,
+  Sun,
+  Moon,
+  Reply,
+  Flag,
+  Trash2,
+  CheckCheck,
+  Check,
+  X,
+  MessageCircle,
+  Search,
+  Ban,
+  Clock3,
+  EyeOff,
+} from 'lucide-react'
+import { api, useSocket } from './hooks/useSocket'
+import { generate, forget } from './utils/encryption'
+import { RoomForm, Invite, inviteFromHash } from './components/Rooms'
+import { Composer, Files } from './components/MessageInput'
+function Brand() {
+  return (
+    <strong className="brand">
+      <i>
+        <MessageCircle fill="white" />
+        <b>•••</b>
+      </i>
+      Blur Talk
+    </strong>
+  )
+}
+function Avatar({ name }) {
+  const n = [...name].reduce((a, c) => a + c.charCodeAt(0), 0)
+  return (
+    <svg className="avatar" viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r="22" fill={'hsl(' + n + ' 72% 83%)'} />
+      <path
+        fill={'hsl(' + n + ' 57% 40%)'}
+        d="M8 37V23a14 14 0 1128 0v14l-7-4-7 4-7-4z"
+      />
+      <g fill="white">
+        <circle cx={16 + (n % 4)} cy="21" r="3" />
+        <circle cx={26 + (n % 4)} cy="21" r="3" />
+      </g>
+      <path d="M20 27q3 3 6 0" fill="none" stroke="white" strokeWidth="1.7" />
+    </svg>
+  )
+}
+function Modal({ title, close, children }) {
+  const ref = useRef()
   useEffect(() => {
-    generateKeyPair().then(kp => {
-      keyPairRef.current = kp;
-      setKeyPair(kp);
-    }).catch(console.error);
-
-    getGlobalSharedSecret().then(secret => {
-      globalSecretRef.current = secret;
-    }).catch(console.error);
-  }, []);
-
-  const getSharedSecret = async (targetUsername, targetPublicKeyJwk) => {
-    if (!targetPublicKeyJwk || !keyPairRef.current) return null;
-    if (sharedSecretsRef.current.has(targetUsername)) {
-      return sharedSecretsRef.current.get(targetUsername);
-    }
+    ref.current.showModal()
+  }, [])
+  return (
+    <dialog ref={ref} aria-label={title} onCancel={close}>
+      <header>
+        <h2>{title}</h2>
+        <button aria-label="Close" onClick={close}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  )
+}
+function Join({ info, theme }) {
+  const [error, set] = useState(''),
+    [busy, wait] = useState(false),
+    [rules, show] = useState(false)
+  async function enter(e) {
+    e.preventDefault()
+    wait(true)
     try {
-      const secret = await deriveSharedSecret(keyPairRef.current.privateKey, targetPublicKeyJwk);
-      sharedSecretsRef.current.set(targetUsername, secret);
-      return secret;
+      const form = Object.fromEntries(new FormData(e.target))
+      await api('session', 'POST', { ...form, pub: await generate() })
+      location.reload()
     } catch (err) {
-      console.error("[App] Failed to derive shared secret for", targetUsername, err);
-      return null;
+      set(err.message)
+      wait(false)
     }
-  };
-
-  // Keep refs in sync
-  useEffect(() => {
-    activeChatsRef.current = activeChats;
-  }, [activeChats]);
-
-  useEffect(() => {
-    activeDMRef.current = activeDM;
-  }, [activeDM]);
-
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
-
-  // emitRef is updated after useSocket (below) and kept in sync via useEffect
-
-  // Fix mobile viewport height when virtual keyboard opens
-  useEffect(() => {
-    const updateViewportHeight = () => {
-      if (window.visualViewport) {
-        document.documentElement.style.setProperty('--viewport-height', `${window.visualViewport.height}px`);
-        window.scrollTo(0, 0); // Force scroll to top to prevent jumping
-      } else {
-        document.documentElement.style.setProperty('--viewport-height', `${window.innerHeight}px`);
-      }
-    };
-
-    const preventScroll = () => window.scrollTo(0, 0);
-
-    if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', updateViewportHeight);
-      window.visualViewport.addEventListener('scroll', preventScroll);
-    } else {
-      window.addEventListener('resize', updateViewportHeight);
-    }
-    
-    updateViewportHeight();
-    
-    return () => {
-      if (window.visualViewport) {
-        window.visualViewport.removeEventListener('resize', updateViewportHeight);
-        window.visualViewport.removeEventListener('scroll', preventScroll);
-      } else {
-        window.removeEventListener('resize', updateViewportHeight);
-      }
-    };
-  }, []);
-
-  // Socket event handlers - memoized to avoid stale closures
-  const handlers = React.useMemo(() => ({
-    // User joined
-    [ServerEventsLocal.USER_JOINED]: ({ user: joinedUser }) => {
-      console.log('[App] User joined:', joinedUser.username);
-      addUser(joinedUser);
-    },
-
-    // User left
-    [ServerEventsLocal.USER_LEFT]: ({ socketId, username }) => {
-      console.log('[App] User left:', username);
-      removeUser(socketId);
-      // Clear typing indicator
-      removeTypingUser(socketId);
-      // Note: DMs are NOT closed when a user disconnects - they persist
-      // The chat list will show the user as offline
-    },
-
-    // Users list update
-    [ServerEventsLocal.USERS_LIST]: ({ users: usersList }) => {
-      updateUsers(usersList);
-    },
-
-    // New global message
-    [ServerEventsLocal.MESSAGE_NEW]: async ({ message, messages: initialMessages }) => {
-      if (message) {
-        if (globalSecretRef.current) {
-          if (message.text) message.text = await decryptText(message.text, globalSecretRef.current);
-          if (message.image) message.image = await decryptText(message.image, globalSecretRef.current);
-        }
-        addGlobalMessage(message);
-      } else if (initialMessages) {
-        if (globalSecretRef.current) {
-          for (const msg of initialMessages) {
-            if (msg.text) msg.text = await decryptText(msg.text, globalSecretRef.current);
-            if (msg.image) msg.image = await decryptText(msg.image, globalSecretRef.current);
-          }
-        }
-        setInitialMessages(initialMessages);
-      }
-    },
-
-    // DM created - only for sender (receiver gets DM_INVITED instead)
-    [ServerEventsLocal.DM_CREATED]: async ({ roomId, targetUser, messages }) => {
-      console.log('[App] DM created with:', targetUser.username);
-      openDM(roomId, targetUser);
-      // Restore messages if provided (for recovered DMs) — decrypt first
-      if (messages && messages.length > 0) {
-        const secret = await getSharedSecret(targetUser.username, targetUser.publicKeyJwk);
-        if (secret) {
-          for (const msg of messages) {
-            if (msg.text) msg.text = await decryptText(msg.text, secret);
-            if (msg.image) msg.image = await decryptText(msg.image, secret);
-          }
-        }
-        setDmMessages(prev => ({
-          ...prev,
-          [roomId]: messages,
-        }));
-      }
-      setShowDM(true);
-      // Clear any unread count for this chat since we're opening it
-      setUnreadCounts(prev => {
-        const copy = { ...prev };
-        delete copy[roomId];
-        return copy;
-      });
-    },
-
-    // DM invitation - first message received, show toast notification (don't auto-open modal)
-    [ServerEventsLocal.DM_INVITED]: async ({ roomId, message, sender }) => {
-      console.log('[App] DM invitation from:', sender.username);
-
-      const secret = await getSharedSecret(sender.username, sender.publicKeyJwk);
-      if (secret) {
-        if (message.text) message.text = await decryptText(message.text, secret);
-        if (message.image) message.image = await decryptText(message.image, secret);
-      }
-
-      // Add the initial message to the chat
-      addDMMessage(roomId, message);
-
-      // Add to active chats
-      setActiveChats(prev => {
-        if (prev.find(c => c.roomId === roomId)) return prev;
-        return [...prev, {
-          roomId,
-          targetUser: {
-            username: sender.username,
-            avatar: sender.avatar,
-            isOnline: true,
-            socketId: sender.socketId,
-          },
-          lastMessage: message,
-          timestamp: message.timestamp,
-        }];
-      });
-
-      // Show toast notification
-      setDmInvitation({
-        roomId,
-        senderUsername: sender.username,
-        messageText: message.text || "Sent an image",
-      });
-
-      // Auto-dismiss after 5 seconds
-      setTimeout(() => {
-        setDmInvitation(null);
-      }, 5000);
-    },
-
-    // DM partner temporarily disconnected (but chat persists)
-    [ServerEventsLocal.DM_PARTNER_LEFT]: ({ roomId, partnerName }) => {
-      console.log('[App] DM partner left temporarily:', partnerName);
-      // Update the chat to show partner as offline
-      setActiveChats(prev => prev.map(chat =>
-        chat.roomId === roomId
-          ? { ...chat, targetUser: { ...chat.targetUser, isOnline: false } }
-          : chat
-      ));
-    },
-
-    // DM partner rejoined
-    [ServerEventsLocal.DM_PARTNER_REJOINED]: ({ roomId, partnerName, partnerSocketId }) => {
-      console.log('[App] DM partner rejoined:', partnerName);
-      // Update the chat to show partner as online with new socket ID
-      setActiveChats(prev => prev.map(chat =>
-        chat.roomId === roomId
-          ? { ...chat, targetUser: { ...chat.targetUser, isOnline: true, socketId: partnerSocketId } }
-          : chat
-      ));
-    },
-
-    // DM read receipt
-    [ServerEventsLocal.DM_READ]: ({ roomId }) => {
-      console.log('[App] DM read receipt:', roomId);
-      setDmMessages(prev => {
-        const roomMessages = prev[roomId];
-        if (!roomMessages) return prev;
-        const currentUserId = userRef.current?.socketId;
-        const updated = roomMessages.map(msg =>
-          msg.userId === currentUserId && msg.status !== 'read'
-            ? { ...msg, status: 'read' }
-            : msg
-        );
-        if (updated === roomMessages) return prev;
-        return { ...prev, [roomId]: updated };
-      });
-    },
-
-    // DM received
-    [ServerEventsLocal.DM_RECEIVED]: async ({ roomId, message, isOwn, senderPublicKeyJwk }) => {
-      const secret = await getSharedSecret(message.username, senderPublicKeyJwk);
-      if (secret) {
-        if (message.text) message.text = await decryptText(message.text, secret);
-        if (message.image) message.image = await decryptText(message.image, secret);
-      }
-
-      addDMMessage(roomId, message);
-
-      // Use refs for current values
-      const currentActiveDM = activeDMRef.current;
-      const currentActiveChats = activeChatsRef.current;
-
-      // Auto-read: if the DM is currently open, send read receipt immediately
-      if (currentActiveDM?.roomId === roomId && !isOwn) {
-        emitRef.current(ClientEventsLocal.DM_READ, { roomId });
-      }
-
-      // If DM is not open and this is not my own message, mark as unread and notify
-      if ((!currentActiveDM || currentActiveDM.roomId !== roomId) && !isOwn) {
-        console.log('[App] DM received in closed chat:', roomId);
-
-        // Increment unread count
-        setUnreadCounts(prev => ({
-          ...prev,
-          [roomId]: (prev[roomId] || 0) + 1,
-        }));
-
-        // Add to active chats if not already present (for first-time DMs)
-        setActiveChats(prev => {
-          if (prev.find(c => c.roomId === roomId)) return prev;
-          // Extract target user from message - we'll get full info when chat is opened
-          return [...prev, {
-            roomId,
-            targetUser: {
-              username: message.username,
-              avatar: `https://api.dicebear.com/9.x/avataaars/svg?seed=${message.username}`,
-              isOnline: true,
-            },
-            lastMessage: message,
-            timestamp: message.timestamp,
-          }];
-        });
-
-        // ── In-app banner notification ──────────────────────────────────
-        const chat = currentActiveChats.find(c => c.roomId === roomId);
-        const senderName = chat?.targetUser?.username || message.username || 'Someone';
-
-        setDmInvitation({
-          roomId,
-          senderUsername: senderName,
-          messageText: message.text || "Sent an image",
-        });
-        // Auto-dismiss after 5 seconds
-        setTimeout(() => setDmInvitation(null), 5000);
-        // ───────────────────────────────────────────────────────────────
-
-        // Browser notification (if permission granted)
-        if (Notification.permission === 'granted') {
-          const bodyText = message.text ? `${message.text.slice(0, 50)}${message.text.length > 50 ? '...' : ''}` : "Sent an image";
-          new Notification('New Private Message', {
-            body: `${senderName}: ${bodyText}`,
-            icon: '/vite.svg',
-            tag: roomId, // Replace existing notification for same chat
-          });
-        }
-      }
-    },
-
-
-    // DM closed
-    [ServerEventsLocal.DM_CLOSED]: ({ roomId }) => {
-      console.log('[App] DM closed:', roomId);
-      closeDM(roomId);
-      if (activeDMRef.current?.roomId === roomId) {
-        setShowDM(false);
-      }
-    },
-
-    // Typing update
-    [ServerEventsLocal.TYPING_UPDATE]: ({ userId, username, roomId, isTyping }) => {
-      if (isTyping) {
-        setTypingUser(userId, { username, roomId, isTyping: true });
-      } else {
-        removeTypingUser(userId);
-      }
-    },
-
-    // Error
-    [ServerEventsLocal.ERROR]: ({ error }) => {
-      console.error('[App] Server error:', error);
-    },
-  }), [
-    addUser,
-    removeUser,
-    removeTypingUser,
-    updateUsers,
-    addGlobalMessage,
-    setInitialMessages,
-    openDM,
-    setDmMessages,
-    setActiveChats,
-    closeDM,
-    setTypingUser,
-    addDMMessage,
-  ]);
-
-  const { socket, emit, connected, connectionError } = useSocket(handlers);
-
-  // Keep emitRef in sync with the stable emit callback from useSocket
-  useEffect(() => {
-    emitRef.current = emit;
-  }, [emit]);
-
-  // Check for rules acceptance on mount
-  useEffect(() => {
-    const accepted = localStorage.getItem('chat_rules_accepted');
-    if (accepted === 'true') {
-      acceptRules();
-    }
-  }, [acceptRules]);
-
-  // Join chat after accepting rules
-  useEffect(() => {
-    if (hasAcceptedRules && !user && connected) {
-      // Always generate a fresh anonymous username for privacy
-      const username = generateUsername();
-      const avatarSeed = generateAvatarSeed();
-
-      emit(ClientEventsLocal.JOIN, { username, avatarSeed, publicKeyJwk: keyPairRef.current?.publicKeyJwk }, async (response) => {
-        if (response?.success && response.user) {
-          // Use the server-assigned username (server enforces uniqueness)
-          setUser({ ...response.user, socketId: socket.id });
-          console.log('[App] Joined as:', response.user.username);
-
-          // Restore recovered DMs if any
-          if (response.recoveredDMs && response.recoveredDMs.length > 0) {
-            console.log('[App] Restoring', response.recoveredDMs.length, 'DMs');
-            
-            for (const dm of response.recoveredDMs) {
-              const secret = await getSharedSecret(dm.targetUser.username, dm.targetUser.publicKeyJwk);
-              if (secret && dm.messages) {
-                for (const msg of dm.messages) {
-                  if (msg.text) msg.text = await decryptText(msg.text, secret);
-                  if (msg.image) msg.image = await decryptText(msg.image, secret);
-                }
-              }
-
-              // Restore messages — but don't overwrite already-decrypted messages in local state
-              setDmMessages(prev => {
-                const existing = prev[dm.roomId];
-                if (existing && existing.length > 0) return prev; // Keep decrypted version
-                return {
-                  ...prev,
-                  [dm.roomId]: dm.messages || [],
-                };
-              });
-              // Add to active chats - this makes them appear in the sidebar Messages tab
-              setActiveChats(prev => {
-                if (prev.find(c => c.roomId === dm.roomId)) return prev;
-                return [...prev, {
-                  roomId: dm.roomId,
-                  targetUser: dm.targetUser,
-                  lastMessage: dm.messages?.[dm.messages.length - 1] || null,
-                  timestamp: dm.messages?.[dm.messages.length - 1]?.timestamp || Date.now(),
-                }];
-              });
-            }
-          }
-        }
-      });
-    }
-  }, [hasAcceptedRules, user, connected, emit, setUser, setDmMessages, setActiveChats]);
-
-  // Emit read receipt when a DM is opened
-  useEffect(() => {
-    if (activeDM?.roomId && connected) {
-      emit(ClientEventsLocal.DM_READ, { roomId: activeDM.roomId });
-    }
-  }, [activeDM?.roomId, connected]);
-
-  // Clear user on disconnect so JOIN effect re-fires on reconnect
-  useEffect(() => {
-    if (!connected && user) {
-      setUser(null);
-    }
-  }, [connected, user, setUser]);
-
-  // Leave on unmount
-  useEffect(() => {
-    return () => {
-      if (user && socket?.connected) {
-        emit(ClientEventsLocal.LEAVE);
-      }
-    };
-  }, [user, socket, emit]);
-
-  // Send global message
-  const handleSendMessage = async (text, replyTo, image) => {
-    let cipherText = text;
-    let cipherImage = image;
-
-    if (globalSecretRef.current) {
-      if (text) cipherText = await encryptText(text, globalSecretRef.current);
-      if (image) cipherImage = await encryptText(image, globalSecretRef.current);
-    }
-
-    const replyData = replyTo ? {
-      id: replyTo.id,
-      username: replyTo.username,
-      text: replyTo.text,
-    } : undefined;
-
-    emit(ClientEventsLocal.MESSAGE_SEND, { text: cipherText, replyTo: replyData, image: cipherImage }, (response) => {
-      if (!response?.success) {
-        console.error('[App] Failed to send message:', response?.error);
-      }
-    });
-    setGlobalReplyTo(null);
-  };
-
-  // Handle user click (start DM)
-  const handleUserClick = (targetUser) => {
-    if (targetUser.socketId === user?.socketId) return;
-
-    emit(ClientEventsLocal.DM_CREATE, { targetUserId: targetUser.socketId }, async (response) => {
-      if (response?.success) {
-        openDM(response.roomId, response.targetUser);
-        // Restore messages if provided — decrypt before storing
-        if (response.messages && response.messages.length > 0) {
-          const secret = await getSharedSecret(response.targetUser.username, response.targetUser.publicKeyJwk);
-          if (secret) {
-            for (const msg of response.messages) {
-              if (msg.text) msg.text = await decryptText(msg.text, secret);
-              if (msg.image) msg.image = await decryptText(msg.image, secret);
-            }
-          }
-          setDmMessages(prev => ({
-            ...prev,
-            [response.roomId]: response.messages,
-          }));
-        }
-        setShowDM(true);
-      } else {
-        console.error('[App] Failed to create DM:', response?.error);
-      }
-    });
-  };
-
-  // Handle clicking on an existing active chat
-  const handleChatClick = (chat) => {
-    // Get latest user info for this chat
-    const targetUser = users.find(u => u.username === chat.targetUser.username) || chat.targetUser;
-    openDM(chat.roomId, { ...chat.targetUser, ...targetUser });
-    setShowDM(true);
-    // Clear unread count for this chat
-    setUnreadCounts(prev => {
-      const copy = { ...prev };
-      delete copy[chat.roomId];
-      return copy;
-    });
-  };
-
-  // Send DM message
-  const handleDMSend = async (text, replyTo, image) => {
-    if (!activeDM) return;
-
-    let cipherText = text;
-    let cipherImage = image;
-
-    const secret = await getSharedSecret(activeDM.targetUser.username, activeDM.targetUser.publicKeyJwk);
-    if (secret) {
-      if (text) cipherText = await encryptText(text, secret);
-      if (image) cipherImage = await encryptText(image, secret);
-    }
-
-    const replyData = replyTo ? {
-      id: replyTo.id,
-      username: replyTo.username,
-      text: replyTo.text,
-    } : undefined;
-
-    emit(ClientEventsLocal.DM_SEND, { roomId: activeDM.roomId, text: cipherText, replyTo: replyData, image: cipherImage }, (response) => {
-      if (response?.success) {
-        // Add the sent message locally (server no longer echoes it back to sender)
-        const sentMessage = {
-          id: `dm_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          userId: user.socketId,
-          username: user.username,
-          text,
-          timestamp: Date.now(),
-          status: 'sent',
-          replyTo: replyData,
-          ...(image && { image }),
-        };
-        addDMMessage(activeDM.roomId, sentMessage);
-      } else {
-        console.error('[App] Failed to send DM:', response?.error);
-      }
-    });
-  };
-
-  // Reply privately - opens a DM with the message author and sends a reply there
-  const handleReplyPrivately = (message) => {
-    // Find the user by their userId (socketId)
-    const targetUser = users.find(u => u.socketId === message.userId);
-    if (!targetUser || targetUser.socketId === user?.socketId) return;
-
-    emit(ClientEventsLocal.DM_CREATE, { targetUserId: targetUser.socketId }, async (response) => {
-      if (response?.success) {
-        openDM(response.roomId, response.targetUser);
-        // Restore messages if provided — decrypt before storing
-        if (response.messages && response.messages.length > 0) {
-          const secret = await getSharedSecret(response.targetUser.username, response.targetUser.publicKeyJwk);
-          if (secret) {
-            for (const msg of response.messages) {
-              if (msg.text) msg.text = await decryptText(msg.text, secret);
-              if (msg.image) msg.image = await decryptText(msg.image, secret);
-            }
-          }
-          setDmMessages(prev => ({
-            ...prev,
-            [response.roomId]: response.messages,
-          }));
-        }
-        setShowDM(true);
-
-        // Now send the reply privately
-        const replyData = {
-          id: message.id,
-          username: message.username,
-          text: message.text,
-        };
-        
-        let textToSend = `↩️ Replying to: "${message.text.slice(0, 100)}${message.text.length > 100 ? '...' : ''}"`;
-        let cipherText = textToSend;
-        
-        // Wait, handleReplyPrivately might not have targetUser.publicKeyJwk immediately since it's fetched from 'users'
-        // TargetUser is found from users list, so it should have publicKeyJwk if they are online.
-        getSharedSecret(targetUser.username, targetUser.publicKeyJwk).then(secret => {
-          if (secret) {
-            encryptText(textToSend, secret).then(encrypted => {
-              emit(ClientEventsLocal.DM_SEND, { roomId: response.roomId, text: encrypted, replyTo: replyData }, (dmResponse) => {
-                if (dmResponse?.success) {
-                  const sentMessage = {
-                    id: `dm_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                    userId: user.socketId,
-                    username: user.username,
-                    text: textToSend,
-                    timestamp: Date.now(),
-                    status: 'sent',
-                    replyTo: replyData,
-                  };
-                  addDMMessage(response.roomId, sentMessage);
-                }
-              });
-            });
-          } else {
-              emit(ClientEventsLocal.DM_SEND, { roomId: response.roomId, text: cipherText, replyTo: replyData }, (dmResponse) => {
-                if (dmResponse?.success) {
-                  const sentMessage = {
-                    id: `dm_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-                    userId: user.socketId,
-                    username: user.username,
-                    text: textToSend,
-                    timestamp: Date.now(),
-                    status: 'sent',
-                    replyTo: replyData,
-                  };
-                  addDMMessage(response.roomId, sentMessage);
-                }
-              });
-          }
-        });
-      } else {
-        console.error('[App] Failed to create DM for private reply:', response?.error);
-      }
-    });
-  };
-
-  // Close DM (just hides the modal, chat persists)
-  const handleDMClose = () => {
-    if (activeDM) {
-      // Just close the modal - chat remains in active chats
-      closeDM(activeDM.roomId);
-      setShowDM(false);
-    }
-  };
-
-  // Fully close/delete DM (explicit user action)
-  const handleDMDelete = (roomId) => {
-    emit(ClientEventsLocal.DM_CLOSE, { roomId });
-    removeChat(roomId);
-    if (activeDM?.roomId === roomId) {
-      setShowDM(false);
-    }
-  };
-
-  // Toggle light / dark theme
-  const toggleTheme = () => {
-    setIsDark(prev => {
-      const next = !prev;
-      document.documentElement.setAttribute('data-theme', next ? 'dark' : 'light');
-      localStorage.setItem('chat_theme', next ? 'dark' : 'light');
-      return next;
-    });
-  };
-
-  // Handle typing
-  const handleTypingStart = () => {
-    emit(ClientEventsLocal.TYPING_START, { roomId: activeDM?.roomId });
-  };
-
-  const handleTypingStop = () => {
-    emit(ClientEventsLocal.TYPING_STOP, { roomId: activeDM?.roomId });
-  };
-
-  // Show rules modal if not accepted
-  if (!hasAcceptedRules) {
-    return <RulesModal onAccept={acceptRules} />;
   }
-
-  // Show loading state (Socket.io auto-reconnects with reconnection:true)
-  if (!user) {
-    return (
-      <div className="h-app-screen bg-chat-bg flex items-center justify-center">
-        <div className="text-center max-w-sm mx-4">
-          <div className="w-12 h-12 border-4 border-chat-primary border-t-transparent rounded-full animate-spin mx-auto"></div>
-          <p className="mt-4" style={{ color: 'var(--chat-text-muted)' }}>Connecting...</p>
-          {!connected && (
-            <p className="text-sm mt-2" style={{ color: connectionError ? '#ef4444' : 'var(--chat-text-muted)' }}>
-              {connectionError ? `${connectionError} - Retrying...` : 'Establishing connection to server...'}
-            </p>
+  return (
+    <main className="welcome">
+      <section className="scene">
+        <Brand />
+        <div className="slogan">
+          <h1>
+            Real conversations.
+            <br />
+            <em>Hidden identities.</em>
+          </h1>
+          <p>
+            Meet people, share ideas, and start a room about anything you like.
+          </p>
+        </div>
+      </section>
+      <section className="door">
+        {theme}
+        <form onSubmit={enter}>
+          <div className="emblem">
+            <MessageCircle />
+          </div>
+          <h2>
+            {inviteFromHash() ? 'You’re invited' : 'Welcome to Blur Talk'}
+          </h2>
+          <p>
+            {inviteFromHash()
+              ? 'Enter Blur Talk to join a private room with a generated alias.'
+              : 'Join the global lounge, create a public or private room, or message someone directly.'}
+          </p>
+          {!info.mock && (
+            <label>
+              One-time access code
+              <input name="voucher" required autoComplete="off" />
+            </label>
           )}
-          {connectionError && (
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-5 px-5 py-2.5 bg-chat-primary text-white text-sm font-medium rounded-xl hover:opacity-90 transition-opacity active:scale-95"
-            >
-              Try Again
+          <div className="benefits">
+            <span>
+              <EyeOff />
+              Generated alias and avatar
+            </span>
+            <span>
+              <Clock3 />
+              24-hour session on this browser
+            </span>
+          </div>
+          <button disabled={busy} className="primary enter">
+            {busy ? 'Joining…' : 'Enter Blur Talk'}
+            <ArrowRight />
+          </button>
+          {error && <p role="alert">{error}</p>}
+          <small>
+            By joining, you agree to our{' '}
+            <button type="button" className="link" onClick={() => show(true)}>
+              community guidelines
             </button>
+            .
+          </small>
+        </form>
+      </section>
+      {rules && (
+        <Modal title="Community guidelines" close={() => show(false)}>
+          <p>
+            Respect others. No harassment, spam, impersonation or sharing
+            personal information. Report unsafe messages. Moderators can remove
+            room posts.
+          </p>
+          <Privacy />
+        </Modal>
+      )}
+    </main>
+  )
+}
+function Privacy() {
+  return (
+    <p>
+      Public rooms are visible to everyone. Private rooms are invite-only. The
+      service can read both types of room. Only direct message text uses browser
+      encryption with server-provided keys. Files, filenames and messaging
+      metadata are visible to the service. Avoid identifying details. Losing
+      browser storage can end access.
+    </p>
+  )
+}
+function Directory({ start }) {
+  const [q, search] = useState(''),
+    [page, go] = useState(0),
+    [people, set] = useState(null),
+    [error, fail] = useState('')
+  useEffect(() => {
+    let live = true
+    const load = () =>
+      api('members?q=' + encodeURIComponent(q) + '&page=' + page)
+        .then((v) => {
+          if (live) {
+            set(v)
+            fail('')
+          }
+        })
+        .catch((e) => {
+          if (live) fail(e.message)
+        })
+    const t = setTimeout(load, 150),
+      i = setInterval(load, 20000)
+    return () => {
+      clearTimeout(t)
+      clearInterval(i)
+      live = false
+    }
+  }, [q, page])
+  return (
+    <>
+      <label className="lookup">
+        <Search />
+        <input
+          aria-label="Find members"
+          placeholder="Find a pseudonym"
+          value={q}
+          onChange={(e) => {
+            go(0)
+            search(e.target.value.replace(/[^a-z0-9]/gi, '').slice(0, 40))
+          }}
+        />
+      </label>
+      <div className="people">
+        {error ||
+          (!people
+            ? 'Loading…'
+            : people.length === 0
+              ? 'No members found'
+              : people.map((p) => (
+                  <button key={p.id} onClick={() => start(p.id)}>
+                    <Avatar name={p.alias} />
+                    <div className="clip">
+                      {p.alias}
+                      <small>{p.online ? 'Online' : 'Offline'}</small>
+                    </div>
+                  </button>
+                )))}
+        <div className="line">
+          {page > 0 && <button onClick={() => go(page - 1)}>Previous</button>}
+          {people?.length === 30 && (
+            <button onClick={() => go(page + 1)}>Next</button>
           )}
         </div>
       </div>
-    );
+    </>
+  )
+}
+function Chat({ info, theme }) {
+  const { user, maxFile } = info
+  const [invites, setInvites] = useState({})
+  const [initialCode, setInitialCode] = useState('')
+  useEffect(() => {
+    function followInvite() {
+      const code = inviteFromHash()
+      if (!code) return
+      history.replaceState(null, '', location.pathname + location.search)
+      setInitialCode(code)
+      panel('Join room')
+    }
+    followInvite()
+    window.addEventListener('hashchange', followInvite)
+    return () => window.removeEventListener('hashchange', followInvite)
+  }, [])
+  const [active, set] = useState('global'),
+    [menu, show] = useState(false),
+    [modal, panel] = useState(''),
+    [toast, note] = useState(''),
+    [reports, list] = useState([])
+  const end = useRef(),
+    timer = useRef(),
+    scroll = useRef(),
+    stick = useRef(true)
+  function notice(v) {
+    note(v)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => note(''), 4500)
   }
-
+  function open(id) {
+    set(id)
+    show(false)
+    panel('')
+    stick.current = true
+  }
+  const chat = useSocket(user, active, open, notice)
+  const { room, rooms, online, status, call, composer, refresh } = chat
+  async function createRoom(name, visibility) {
+    const { id, code } = await chat.enterRoom('createRoom', {
+      name,
+      visibility,
+    })
+    if (code) {
+      setInvites((prev) => ({ ...prev, [id]: code }))
+      panel('Invite people')
+    }
+  }
+  async function renewInvite() {
+    const { code } = await call('renewInvite', { room: active })
+    setInvites((prev) => ({ ...prev, [active]: code }))
+  }
+  const messages = chat.messages.filter((m) => m.room === active)
+  const dm = room?.peer
+  const groups = [
+    ['global', 'Community'],
+    ['room', 'Rooms'],
+    ['dm', 'Direct messages'],
+  ]
+  const items = rooms.filter((c) => c.unread)
+  useEffect(() => {
+    if (stick.current) end.current?.scrollIntoView({ block: 'end' })
+  }, [messages.at(-1)?.id, active, menu])
+  const run = (fn) => async () => {
+    try {
+      await fn()
+    } catch (e) {
+      notice(e.message)
+    }
+  }
+  const start = (id) =>
+    run(async () => {
+      let d =
+        rooms.find((c) => c.peer === id) || (await call('dialog', { peer: id }))
+      await refresh()
+      open(d.id)
+    })()
+  const block = (id) =>
+    run(async () => {
+      if (confirm('Block this alias for the rest of your session?')) {
+        await api('block/' + id, 'POST')
+        location.reload()
+      }
+    })()
+  const remove = (m) =>
+    run(async () => {
+      if (confirm('Delete this message for everyone?')) {
+        if (m.room === 'private') await api('reports/' + m.id, 'DELETE')
+        else await call('delete', { room: m.room, id: m.id })
+        panel('')
+      }
+    })
+  const channels = (c) => (
+    <button
+      key={c.id}
+      className={'nav ' + (active === c.id ? 'selected' : '')}
+      onClick={() => open(c.id)}
+    >
+      {c.peer ? (
+        <Avatar name={c.name} />
+      ) : c.restricted ? (
+        <LockKeyhole aria-label="Private room" />
+      ) : c.kind === 'global' ? (
+        <Globe2 />
+      ) : (
+        <Hash />
+      )}
+      <span className="clip">{c.name}</span>
+      {!!c.unread && <b>{c.unread >= 100 ? '99+' : c.unread}</b>}
+    </button>
+  )
+  const directory = <Directory start={start} />
   return (
-    <div className="h-app-screen bg-chat-bg flex overflow-hidden sm:p-4 sm:gap-4 relative">
-      {/* DM Invitation Toast Notification */}
-      {dmInvitation && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-sm">
-          <div className="bg-chat-primary text-white px-5 py-4 rounded-3xl shadow-2xl flex items-center gap-4 animate-slide-up ring-4 ring-chat-primary/20">
-            <div className="w-9 h-9 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
-              <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                <path d="M2 5a2 2 0 012-2h7a2 2 0 012 2v4a2 2 0 01-2 2H9l-3 3v-3H4a2 2 0 01-2-2V5z"/>
-                <path d="M15 7v2a4 4 0 01-4 4H9.828l-1.766 1.767c.28.149.599.233.938.233h2l3 3v-3h2a2 2 0 002-2V9a2 2 0 00-2-2h-1z"/>
-              </svg>
+    <main className={'workspace ' + (menu ? 'menu' : '')}>
+      <aside>
+        <header>
+          <Brand />
+          <button
+            aria-label="Notifications"
+            onClick={() => panel('Notifications')}
+          >
+            <Bell />
+            {!!items.length && <b>{items.length}</b>}
+          </button>
+        </header>
+        <button className="members" onClick={() => panel('Members')}>
+          <Users />
+          Members
+        </button>
+        <nav>
+          {groups.map(([key, label]) => {
+            const group = rooms
+              .filter((c) => c.kind === key)
+              .sort((a, b) =>
+                key === 'dm' ? (b.latest || 0) - (a.latest || 0) : 0,
+              )
+            return (
+              <section key={key}>
+                <h3>
+                  {label}
+                  {key === 'dm' && (
+                    <button
+                      aria-label="New conversation"
+                      onClick={() => panel('Members')}
+                    >
+                      <Plus />
+                    </button>
+                  )}
+                </h3>
+                {key === 'room' && (
+                  <button
+                    className="nav new-room"
+                    onClick={() => panel('Create room')}
+                  >
+                    <Plus />
+                    Create room
+                  </button>
+                )}
+                {key === 'room' && (
+                  <button
+                    className="nav"
+                    onClick={() => {
+                      setInitialCode('')
+                      panel('Join room')
+                    }}
+                  >
+                    <KeyRound />
+                    Join room
+                  </button>
+                )}
+                {group.map(channels)}
+                {key === 'dm' && !group.length && (
+                  <button className="link" onClick={() => panel('Members')}>
+                    Start a conversation
+                  </button>
+                )}
+              </section>
+            )
+          })}
+        </nav>
+        <footer>
+          <Avatar name={user.alias} />
+          <div className="clip">
+            {user.alias}
+            <small>{online ? 'Online' : 'Offline'}</small>
+          </div>
+          <button aria-label="Settings" onClick={() => panel('Settings')}>
+            <Settings />
+          </button>
+        </footer>
+      </aside>
+      <section className="chat">
+        <header>
+          <button
+            className="back"
+            aria-label="Back to conversations"
+            onClick={() => {
+              set(null)
+              show(true)
+            }}
+          >
+            <ArrowLeft />
+          </button>
+          {dm ? (
+            <Avatar name={room.name} />
+          ) : (
+            <i>
+              {room?.restricted ? (
+                <LockKeyhole />
+              ) : room?.kind === 'global' ? (
+                <Globe2 />
+              ) : (
+                <Hash />
+              )}
+            </i>
+          )}
+          <div className="clip">
+            <strong>{room?.name || 'Blur Talk'}</strong>
+            <small>
+              {dm
+                ? (room.online ? 'Online' : 'Offline') + ' · Private'
+                : room?.kind === 'room'
+                  ? (room.restricted ? 'Private' : 'Public') +
+                    ' · Ends ' +
+                    new Date(room.expires).toLocaleString([], {
+                      weekday: 'short',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : room?.scope || 'Connecting…'}
+            </small>
+          </div>
+          {room?.restricted && room.owner && (
+            <button
+              className="invite-people"
+              aria-label="Invite people"
+              title="Invite people"
+              onClick={() => panel('Invite people')}
+            >
+              <UserPlus />
+              <span>Invite</span>
+            </button>
+          )}
+          {dm && (
+            <button aria-label="Block member" onClick={() => block(dm)}>
+              <Ban />
+            </button>
+          )}
+          <button
+            className="members"
+            aria-label="Members"
+            onClick={() => panel('Members')}
+          >
+            <Users />
+          </button>
+          {theme}
+        </header>
+        {!online && <div role="status">Offline · Reconnecting…</div>}
+        <div
+          className="thread"
+          ref={scroll}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            stick.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 80
+          }}
+        >
+          {status ? (
+            <div className="empty">
+              {status}
+              {online && <button onClick={chat.reload}>Retry</button>}
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold text-sm">New Private Message</p>
-              <p className="text-xs text-white/80 truncate">
-                <span className="font-medium">{dmInvitation.senderUsername}</span>: {dmInvitation.messageText.slice(0, 40)}{dmInvitation.messageText.length > 40 ? '…' : ''}
+          ) : !messages.length ? (
+            <div className="empty">
+              <div className="illustration">
+                <MessageCircle />
+                <MessageCircle />
+              </div>
+              <h2>
+                {dm ? 'A private conversation' : 'Welcome to ' + room?.name}
+              </h2>
+              <p>
+                {dm
+                  ? 'Say hello to ' +
+                    room.name +
+                    '. Text is encrypted in your browser.'
+                  : 'Start the conversation. Keep it friendly and leave personal details out.'}
               </p>
             </div>
-            <button
-              onClick={() => {
-                handleChatClick({ roomId: dmInvitation.roomId, targetUser: { username: dmInvitation.senderUsername } });
-                setDmInvitation(null);
-              }}
-              className="flex-shrink-0 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-2xl text-xs font-medium transition-all active:scale-95"
-            >
-              Open
-            </button>
-          </div>
+          ) : (
+            <>
+              {chat.more && (
+                <button
+                  className="link earlier"
+                  onClick={() => {
+                    stick.current = false
+                    chat.history(messages[0].id)
+                  }}
+                >
+                  Earlier messages
+                </button>
+              )}
+              {messages.map((m) => {
+                const own = m.sender === user.id,
+                  parent = messages.find((x) => x.id === m.reply)
+                return (
+                  <article key={m.id}>
+                    <Avatar name={m.alias} />
+                    <div>
+                      <div className="meta">
+                        <button
+                          disabled={own || !!dm}
+                          onClick={() => start(m.sender)}
+                        >
+                          {m.alias}
+                        </button>
+                        {own && <b>You</b>}
+                        <time title={new Date(m.sent).toLocaleString()}>
+                          {new Date(m.sent).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </time>
+                        {own &&
+                          (dm && room.seen >= m.id ? (
+                            <CheckCheck aria-label="Read" />
+                          ) : (
+                            <Check aria-label="Sent" />
+                          ))}
+                      </div>
+                      {m.reply && (
+                        <blockquote className="clip">
+                          {parent
+                            ? parent.alias +
+                              ' · ' +
+                              (parent.body || 'Attachment')
+                            : 'Earlier message'}
+                        </blockquote>
+                      )}
+                      <div className="body">{m.body}</div>
+                      <Files files={m.files} />
+                      <div className="actions">
+                        <button
+                          aria-label="Reply"
+                          onClick={() => {
+                            composer.update({ reply: m })
+                            document.querySelector('textarea')?.focus()
+                          }}
+                        >
+                          <Reply />
+                        </button>
+                        {!own && (
+                          <>
+                            <button
+                              aria-label="Report"
+                              onClick={() => panel(m)}
+                            >
+                              <Flag />
+                            </button>
+                            {!dm && (
+                              <button
+                                aria-label="Block"
+                                onClick={() => block(m.sender)}
+                              >
+                                <Ban />
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {(own || (user.moderator && !dm)) && (
+                          <button aria-label="Delete" onClick={remove(m)}>
+                            <Trash2 />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+              {messages.length >= 160 && (
+                <button
+                  className="link"
+                  onClick={() => {
+                    stick.current = true
+                    chat.reload()
+                  }}
+                >
+                  Back to latest
+                </button>
+              )}
+            </>
+          )}
+          <div ref={end} />
+        </div>
+        <div className="hint">
+          {chat.typing ? (
+            chat.typing + ' is typing…'
+          ) : dm ? (
+            <>
+              <LockKeyhole />
+              Text encrypted · Files visible to service · Ends{' '}
+              {new Date(room.expires).toLocaleTimeString()}
+            </>
+          ) : (
+            <>
+              <ShieldCheck />
+              {room?.restricted
+                ? 'Invite only · Room messages are visible to the service.'
+                : 'Use your alias. Keep personal details private.'}
+            </>
+          )}
+        </div>
+        {room && <Composer key={active} {...composer} maxFile={maxFile} />}
+      </section>
+      <aside className="directory">
+        <header>
+          <Users />
+          Members
+        </header>
+        {directory}
+      </aside>
+      {modal && (
+        <Modal
+          key={typeof modal === 'string' ? modal : 'report'}
+          title={typeof modal === 'string' ? modal : 'Report message'}
+          close={() => panel('')}
+        >
+          {modal === 'Create room' ? (
+            <RoomForm create={createRoom} />
+          ) : modal === 'Join room' ? (
+            <RoomForm
+              key={initialCode}
+              initialCode={initialCode}
+              join={(code) => chat.enterRoom('joinRoom', { code })}
+            />
+          ) : modal === 'Invite people' ? (
+            room?.restricted && room.owner ? (
+              <Invite room={room} code={invites[active]} renew={renewInvite} />
+            ) : (
+              <p>Room unavailable.</p>
+            )
+          ) : modal === 'Members' ? (
+            directory
+          ) : modal === 'Notifications' ? (
+            items.length ? (
+              items.map(channels)
+            ) : (
+              <p>You’re all caught up.</p>
+            )
+          ) : modal === 'Settings' ? (
+            <>
+              <p>
+                {user.alias} · Session ends{' '}
+                {new Date(user.expires).toLocaleString()}
+              </p>
+              <Privacy />
+              <p>
+                Up to four files, {Math.round(maxFile / 1048576)} MB each. Check
+                filenames and metadata before sharing.
+              </p>
+              {user.moderator && (
+                <button
+                  onClick={run(async () => {
+                    list(await api('reports'))
+                    panel('Moderation')
+                  })}
+                >
+                  Review reports
+                </button>
+              )}
+              <button
+                onClick={run(async () => {
+                  if (
+                    confirm(
+                      'End this session and expire all your private conversations?',
+                    )
+                  ) {
+                    await api('session', 'DELETE')
+                    await forget()
+                    location.reload()
+                  }
+                })}
+              >
+                End session
+              </button>
+            </>
+          ) : modal === 'Moderation' ? (
+            reports.map((m, i) => (
+              <p key={i}>
+                {m.reason} · {m.alias} · {m.body}
+                <button onClick={remove(m)}>Remove</button>
+              </p>
+            ))
+          ) : (
+            <>
+              <p>
+                Report {modal.alias}. Only the alias, reason and message ID are
+                shared for private reports.
+              </p>
+              {['Spam', 'Harassment', 'Unsafe content'].map((reason) => (
+                <button
+                  key={reason}
+                  onClick={run(async () => {
+                    await call('report', { room: active, id: modal.id, reason })
+                    panel('')
+                    notice('Report recorded')
+                  })}
+                >
+                  {reason}
+                </button>
+              ))}
+            </>
+          )}
+          {toast && <p role="status">{toast}</p>}
+        </Modal>
+      )}
+      {!modal && toast && (
+        <div className="toast" role="status">
+          {toast}
         </div>
       )}
-
-      {/* ── Mobile sidebar overlay backdrop ── */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/50 backdrop-blur-sm md:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* ── Sidebar ─────────────────────────────────────────
-            Desktop: always visible (w-72)
-            Mobile:  slide-in drawer from left, hidden by default
-      ─────────────────────────────────────────────────── */}
-      <div className={`
-        absolute inset-y-0 left-0 z-40 transition-transform duration-300 ease-in-out
-        md:relative md:translate-x-0 md:z-auto md:flex-shrink-0
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-      `}>
-        <UsersSidebar
-          users={users}
-          currentUser={user}
-          onUserClick={(u) => { handleUserClick(u); setSidebarOpen(false); }}
-          activeChats={activeChats}
-          onChatClick={(chat) => { handleChatClick(chat); setSidebarOpen(false); }}
-          unreadCounts={unreadCounts}
-          onClose={() => setSidebarOpen(false)}
-        />
-      </div>
-
-      {/* ── Main Chat Panel ── */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-chat-surface sm:rounded-3xl sm:shadow-2xl sm:border border-chat-border overflow-hidden">
-        <ChatPanel
-          title="Global Chat"
-          messages={messages}
-          typingUsers={typingUsers}
-          currentUser={user}
-          onReply={(msg) => setGlobalReplyTo(msg)}
-          onReplyPrivately={handleReplyPrivately}
-          isDark={isDark}
-          onToggleTheme={toggleTheme}
-          onMenuClick={() => setSidebarOpen(prev => !prev)}
-        />
-        <MessageInput
-          onSend={handleSendMessage}
-          replyTo={globalReplyTo}
-          onCancelReply={() => setGlobalReplyTo(null)}
-        />
-      </div>
-
-      {/* ── DM Modal ── */}
-      <DMModal
-        isOpen={showDM}
-        targetUser={activeDM?.targetUser}
-        messages={activeDM ? getDMMessages(activeDM.roomId) : []}
-        typingUsers={typingUsers}
-        currentUser={user}
-        onSend={handleDMSend}
-        onClose={handleDMClose}
-      />
-
-      {/* ── Connection Status Banner ── */}
-      {!connected && user && (
-        <div className="absolute top-0 left-0 right-0 z-50 bg-gradient-to-r from-red-500 to-orange-500 text-white text-xs sm:text-sm text-center py-2 px-4 font-medium shadow-lg animate-slide-down">
-          <span className="inline-flex items-center gap-2">
-            <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-            Connection lost. Reconnecting...
-          </span>
-        </div>
-      )}
-    </div>
-  );
+    </main>
+  )
 }
-
-// Export with provider
 export default function App() {
-  return (
-    <ChatProvider>
-      <ChatApp />
-    </ChatProvider>
-  );
+  const [info, set] = useState(),
+    [failed, fail] = useState(false),
+    [dark, toggle] = useState(() => {
+      try {
+        return localStorage.chat_theme === 'dark'
+      } catch {
+        return false
+      }
+    })
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    try {
+      localStorage.chat_theme = dark ? 'dark' : 'light'
+    } catch {}
+  }, [dark])
+  useEffect(() => {
+    api('session')
+      .then((value) => {
+        if (!value.user) forget()
+        set(value)
+      })
+      .catch(() => fail(true))
+  }, [])
+  const theme = (
+    <button
+      className="theme"
+      aria-label="Toggle theme"
+      onClick={() => toggle(!dark)}
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  )
+  if (!info)
+    return (
+      <div className="empty">
+        {failed ? (
+          <button onClick={() => location.reload()}>
+            Offline or service unavailable · Retry
+          </button>
+        ) : (
+          'Connecting to Blur Talk…'
+        )}
+      </div>
+    )
+  return info.user ? (
+    <Chat info={info} theme={theme} />
+  ) : (
+    <Join info={info} theme={theme} />
+  )
 }

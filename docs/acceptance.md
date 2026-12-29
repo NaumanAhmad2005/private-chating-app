@@ -1,0 +1,11 @@
+# Design and acceptance plan
+
+The original Express / Socket.io server accepted display names as recovery credentials, used RAM and disconnect-driven deletion, logged identities, allowed arbitrary production origins and sent entire member lists on churn. Images travelled inline. The client used an invalid fixed-length global AES key, regenerated DM keys on refresh, opened modal DMs, and its worker could cache API responses. There were no institute boundaries or capacity measurements.
+
+Keep the npm workspaces and same-origin React client. Use PostgreSQL 17 for indexed, short-lived history, session and membership decisions, moderation, rate counters and transaction-bound notifications. Route events only to eligible local sockets. Use an independent private file store. Server-generated aliases last one 24-hour cookie session. Preserve browser encryption for DM text. Shared postings expire after 24 hours, private conversations when either session ends. No recovery by name.
+
+Before release, verify a clean build, expired room and unauthorized DM denial, duplicate sends, reconnect, file ownership and deletion, expiry, moderation, browser navigation, long content and keyboard-sized layouts. Exercise mobile, tablet, laptop and desktop widths. Recheck real verification, TLS, malware scanning, storage and multi-node behavior on the intended infrastructure.
+
+## Local load gate set before running
+
+500 simultaneous authenticated WebSocket clients on one node for 60 seconds after ramp-up. Send 10 global messages per second (600 total, 300,000 expected socket deliveries including sender). Rotate senders. Run a separate HTTP workload in parallel at one 256 KiB text upload and authenticated download per second. Require all 500 connected, zero unexpected disconnects, missing or duplicate deliveries, failed acknowledgments or transfer errors. Target p95 send-to-ack below 250 ms, p95 send-to-receive below 500 ms, p99 below 1 s and p95 upload + download below 2 s. Target server peak RSS below 512 MiB and average CPU below 85% of a single logical core. Measure server separately from driver and database. This is a short local gate, not an SLA, soak test, internet benchmark or production certification.

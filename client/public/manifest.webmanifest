@@ -1,15 +1,17 @@
 {
   "name": "Blur Talk",
   "short_name": "Blur Talk",
-  "description": "Anonymous ephemeral chat — connect and disappear without a trace",
+  "description": "Public chat rooms and private messages",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0F172A",
   "theme_color": "#7C3AED",
-  "orientation": "portrait-primary",
   "scope": "/",
   "lang": "en",
-  "categories": ["social", "utilities"],
+  "categories": [
+    "social",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "/favicon-32.png",
@@ -28,14 +30,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
-    }
-  ],
-  "screenshots": [
-    {
-      "src": "/logo-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "form_factor": "wide"
     }
   ],
   "prefer_related_applications": false

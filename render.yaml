@@ -1,13 +1,23 @@
 services:
   - type: web
     name: anonymous-chat-app
-    env: node
-    buildCommand: npm install && npm run build
+    runtime: node
+    autoDeploy: false
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
+    healthCheckPath: /ready
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 3001
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: MOCK_VERIFICATION
+        value: "false"
       - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: FILE_ROOT
+        sync: false
+      - key: SCAN_COMMAND
         sync: false
