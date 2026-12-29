@@ -414,6 +414,12 @@ function shutdown() {
   setTimeout(() => process.exit(1), 10000).unref()
 }
 try {
+  if (process.env.MIGRATE_ON_START === 'true') {
+    const { execFileSync } = await import('node:child_process')
+    execFileSync(process.execPath, [resolve(root, 'server/src/migrate.js')], {
+      stdio: 'inherit',
+    })
+  }
   await storage.init()
   const listener = await pool.connect()
   listener.on('error', () => process.exit(1))

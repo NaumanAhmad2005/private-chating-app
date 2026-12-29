@@ -694,8 +694,9 @@ function Chat({ info, theme }) {
               </p>
               <Privacy />
               <p>
-                Up to four files, {Math.round(maxFile / 1048576)} MB each. Check
-                filenames and metadata before sharing.
+                {maxFile
+                  ? `Up to four files, ${Math.round(maxFile / 1048576)} MB each. Check filenames and metadata before sharing.`
+                  : 'File uploads are disabled on this server.'}
               </p>
               {user.moderator && (
                 <button

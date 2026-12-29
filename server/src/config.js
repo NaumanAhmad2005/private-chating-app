@@ -10,6 +10,7 @@ z.enum(['development', 'production', 'test']).parse(
   env.NODE_ENV ?? 'development',
 )
 const production = env.NODE_ENV === 'production'
+const uploadsDisabled = env.DISABLE_UPLOADS === 'true'
 const integer = (name, value, max = 100000) =>
   z.coerce
     .number()
@@ -32,8 +33,7 @@ if (
 if (
   production &&
   (!env.DATABASE_URL ||
-    !env.FILE_ROOT ||
-    !env.SCAN_COMMAND ||
+    (!uploadsDisabled && (!env.FILE_ROOT || !env.SCAN_COMMAND)) ||
     env.MOCK_VERIFICATION !== 'false')
 )
   throw Error(
@@ -54,7 +54,7 @@ export const config = {
     env.DATABASE_URL || 'postgres://blur:local-only@127.0.0.1:5432/blur',
   fileRoot: resolve(root, env.FILE_ROOT || '.blur-files'),
   scanner: env.SCAN_COMMAND,
-  maxFile: integer('MAX_FILE_MB', 12, 50) * 1048576,
+  maxFile: uploadsDisabled ? 0 : integer('MAX_FILE_MB', 12, 50) * 1048576,
   quota: integer('QUOTA_MB', 60, 1024) * 1048576,
   posts: integer('MESSAGES_PER_MINUTE', 60),
   joins: integer('JOINS_PER_MINUTE', 20),

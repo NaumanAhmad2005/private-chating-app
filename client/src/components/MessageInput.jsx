@@ -178,7 +178,7 @@ export function Composer({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
-        if (!draft.busy) add(e.dataTransfer.files)
+        if (maxFile && !draft.busy) add(e.dataTransfer.files)
       }}
     >
       {draft.reply && (
@@ -253,7 +253,8 @@ export function Composer({
           }}
         />
         <button
-          disabled={draft.busy}
+          disabled={!maxFile || draft.busy}
+          title={maxFile ? "Attach files" : "Uploads disabled on this server"}
           aria-label="Attach files"
           onClick={() => picker.current.click()}
         >
