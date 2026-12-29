@@ -10,6 +10,10 @@ z.enum(['development', 'production', 'test']).parse(
   env.NODE_ENV ?? 'development',
 )
 const production = env.NODE_ENV === 'production'
+const databaseFiles =
+  z.enum(['disk', 'postgres']).parse(env.UPLOAD_STORAGE ?? 'disk') ===
+  'postgres'
+const allowUnscanned = env.ALLOW_UNSCANNED_UPLOADS === 'true'
 const uploadsDisabled = env.DISABLE_UPLOADS === 'true'
 const integer = (name, value, max = 100000) =>
   z.coerce
@@ -33,7 +37,9 @@ if (
 if (
   production &&
   (!env.DATABASE_URL ||
-    (!uploadsDisabled && (!env.FILE_ROOT || !env.SCAN_COMMAND)))
+    (!uploadsDisabled &&
+      ((!databaseFiles && !env.FILE_ROOT) ||
+        (!env.SCAN_COMMAND && !allowUnscanned))))
 )
   throw Error(
     'Configure the database and, when uploads are enabled, private storage and a scanner',
@@ -50,6 +56,8 @@ export const config = {
     .parse(env.TRUST_PROXY_HOPS || 0),
   database:
     env.DATABASE_URL || 'postgres://blur:local-only@127.0.0.1:5432/blur',
+  databaseFiles,
+  fileBudget: integer('FILE_BUDGET_MB', 128, 10240) * 1048576,
   fileRoot: resolve(root, env.FILE_ROOT || '.blur-files'),
   scanner: env.SCAN_COMMAND,
   maxFile: uploadsDisabled ? 0 : integer('MAX_FILE_MB', 12, 50) * 1048576,

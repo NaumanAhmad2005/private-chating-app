@@ -31,7 +31,7 @@ export async function access(u, id, db = pool) {
   check(d, 'Conversation expired or unavailable')
   return d
 }
-export const select = `SELECT m.*,p.alias,coalesce((SELECT json_agg(json_build_object('id',id,'name',name,'bytes',bytes,'mime',mime)) FROM files WHERE message=m.id),'[]') files FROM messages m JOIN members p ON p.id=m.sender WHERE m.expires>now()`
+export const select = `SELECT m.*,p.alias,coalesce((SELECT json_agg(json_build_object('id',id,'name',name,'bytes',bytes,'mime',mime,'unscanned',unscanned)) FROM files WHERE message=m.id),'[]') files FROM messages m JOIN members p ON p.id=m.sender WHERE m.expires>now()`
 export const roomInfo = ({
   id,
   name,

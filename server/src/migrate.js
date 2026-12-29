@@ -14,7 +14,7 @@ try {
   } else {
     await transaction(async (db) => {
       await db.query('SELECT pg_advisory_xact_lock(8071)')
-      for (const migration of ['001', '002', '003', '004']) {
+      for (const migration of ['001', '002', '003', '004', '005']) {
         await db.query(
           await readFile(
             new URL(`../migrations/${migration}.sql`, import.meta.url),

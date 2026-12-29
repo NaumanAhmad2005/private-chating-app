@@ -10,13 +10,60 @@ import { pool, transaction, row, check, Fault, limit, log } from './db.js'
 import { uuid, access, visible } from './chat.js'
 const path = (id) => join(config.fileRoot, uuid.parse(id))
 export const storage = {
-  ready: () =>
-    fs.access(config.fileRoot, fs.constants.R_OK | fs.constants.W_OK),
+  ready: async () => {
+    await fs.access(config.fileRoot, fs.constants.R_OK | fs.constants.W_OK)
+    await pool.query('SELECT unscanned FROM files LIMIT 0')
+    if (config.databaseFiles)
+      await pool.query('SELECT file_id FROM file_chunks LIMIT 0')
+  },
   init: () => fs.mkdir(config.fileRoot, { recursive: true, mode: 0o700 }),
   put: (id, req) =>
     pipeline(req, createWriteStream(path(id), { flags: 'wx', mode: 0o600 })),
   get: (id) => createReadStream(path(id)),
   remove: (id) => fs.rm(path(id), { force: true }),
+}
+// Stage privately for validation. Commit the bytes and metadata atomically.
+// Bound each database read so concurrent transfers do not buffer whole files.
+const chunkSize = 256 * 1024
+async function publish(id, mime, unscanned, bytes) {
+  await transaction(async (db) => {
+    if (config.databaseFiles) {
+      let part = 0,
+        total = 0
+      for await (const chunk of createReadStream(path(id), {
+        highWaterMark: chunkSize,
+      })) {
+        await db.query(
+          'INSERT INTO file_chunks(file_id,part,content) VALUES($1,$2,$3)',
+          [id, part++, chunk],
+        )
+        total += chunk.length
+      }
+      check(total === bytes, 'Incomplete upload', 400)
+    }
+    const result = await db.query(
+      'UPDATE files SET mime=$1,unscanned=$2 WHERE id=$3 AND expires>now()',
+      [mime, unscanned, id],
+    )
+    check(result.rowCount === 1, 'Upload expired', 410)
+  })
+}
+async function* readChunks(file) {
+  let part = 0,
+    remaining = file.bytes
+  while (remaining > 0) {
+    const data = await row(
+      'SELECT content FROM file_chunks WHERE file_id=$1 AND part=$2',
+      [file.id, part++],
+    )
+    check(
+      data && data.content.length <= remaining,
+      'Attachment unavailable',
+      410,
+    )
+    remaining -= data.content.length
+    yield data.content
+  }
 }
 async function inspect(id, name) {
   const ext = extname(name)
@@ -81,6 +128,19 @@ export async function upload(req, res) {
   let file
   try {
     file = await transaction(async (db) => {
+      if (config.databaseFiles) {
+        await db.query('SELECT pg_advisory_xact_lock(8072)')
+        const usage = await row(
+          'SELECT coalesce(sum(bytes),0) used FROM files',
+          [],
+          db,
+        )
+        check(
+          Number(usage.used) + bytes <= config.fileBudget,
+          'Attachment storage full. Try again later.',
+          507,
+        )
+      }
       await db.query('SELECT id FROM members WHERE id=$1 FOR UPDATE', [u.id])
       const space = await row(
         'SELECT coalesce(sum(bytes),0) used,count(*) n FROM files WHERE owner=$1 AND expires>now()',
@@ -103,14 +163,17 @@ export async function upload(req, res) {
     const mime = scope.restricted
       ? 'application/vnd.blur.sealed'
       : await inspect(file.id, name)
-    await pool.query('UPDATE files SET mime=$1 WHERE id=$2', [mime, file.id])
-    res.json({ ...file, mime, name, bytes })
+    const unscanned = Boolean(scope.restricted || !config.scanner)
+    await publish(file.id, mime, unscanned, bytes)
+    res.json({ ...file, mime, name, bytes, unscanned })
   } catch (err) {
     if (file)
       await pool.query('UPDATE files SET expires=now() WHERE id=$1', [file.id])
     throw err
   } finally {
     active--
+    if (file && config.databaseFiles)
+      await storage.remove(file.id).catch(() => log('staging_cleanup_failed'))
   }
 }
 export async function download(req, res) {
@@ -124,7 +187,7 @@ export async function download(req, res) {
     .attachment(f.name)
     .type('application/octet-stream')
     .set('Content-Length', String(f.bytes))
-  await pipeline(storage.get(f.id), res)
+  await pipeline(config.databaseFiles ? readChunks(f) : storage.get(f.id), res)
 }
 export async function cleanup() {
   const files = await pool.query(

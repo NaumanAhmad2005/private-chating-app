@@ -45,9 +45,66 @@ try {
     .click()
   await b.locator('.chat header').getByText(title).waitFor()
   await a.locator('nav').getByText(title).click()
+  const chooser = a.waitForEvent('filechooser')
+  await a.getByLabel('Attach files').click()
+  await (
+    await chooser
+  ).setFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('hello from desktop'),
+  })
   await a.locator('textarea').fill('Hello room')
   await a.getByLabel('Send', { exact: true }).click()
   await b.getByText('Hello room', { exact: true }).waitFor()
+  const attachment = b.getByRole('link', { name: /notes.txt/ })
+  await attachment.waitFor()
+  if (!process.env.SCAN_COMMAND) {
+    await attachment.getByText(/Unscanned/).waitFor()
+    b.once('dialog', (d) => d.accept())
+  }
+  const saved = b.waitForEvent('download')
+  await attachment.click()
+  assert.equal(
+    await readFile(await (await saved).path(), 'utf8'),
+    'hello from desktop',
+  )
+  // Simulate a keyboard that shrinks and pans only the visual viewport.
+  await b.setViewportSize({ width: 409, height: 744 })
+  await b.locator('textarea').focus()
+  await b.evaluate(() => {
+    Object.defineProperties(visualViewport, {
+      height: { configurable: true, value: 350 },
+      offsetTop: { configurable: true, value: 100 },
+    })
+    visualViewport.dispatchEvent(new Event('resize'))
+    visualViewport.dispatchEvent(new Event('scroll'))
+  })
+  await b.locator('textarea').fill('Typing while the keyboard is open')
+  await b.waitForFunction(
+    () =>
+      document.querySelector('.workspace').getBoundingClientRect().top === 100,
+  )
+  assert(
+    await b.evaluate(() => {
+      const rect = (sel) => document.querySelector(sel).getBoundingClientRect()
+      return (
+        window.scrollY === 0 &&
+        rect('.chat header').top >= 100 &&
+        rect('.compose').bottom <= 450 &&
+        rect('textarea').top > rect('.chat header').bottom
+      )
+    }),
+  )
+  await b.getByLabel('Send', { exact: true }).click()
+  await b
+    .getByText('Typing while the keyboard is open', { exact: true })
+    .waitFor()
+  assert(
+    await b
+      .locator('textarea')
+      .evaluate((el) => document.activeElement === el && window.scrollY === 0),
+  )
   await b.reload()
   await b.getByLabel('Back to conversations').click()
   await b.locator('nav').getByText(title).click()
@@ -134,7 +191,11 @@ try {
   await b.locator('nav .avatar').first().click()
   await b.getByText('private test', { exact: true }).waitFor()
   await b.getByLabel('Reply', { exact: true }).first().click()
-  await b.locator('input[type=file]').setInputFiles({
+  const mobileChooser = b.waitForEvent('filechooser')
+  await b.getByLabel('Attach files').click()
+  await (
+    await mobileChooser
+  ).setFiles({
     name: 'long'.repeat(30) + '.txt',
     mimeType: 'text/plain',
     buffer: Buffer.from('notes'),

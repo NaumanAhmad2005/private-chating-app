@@ -52,14 +52,29 @@ export function Files({ files }) {
       ) : (
         <>
           {' '}
-          {f.mime.startsWith('image/') && f.bytes <= 4194304 ? (
+          {!f.unscanned && f.mime.startsWith('image/') && f.bytes <= 4194304 ? (
             <Preview f={f} />
           ) : (
             <FileText />
           )}
-          <a href={'/api/files/' + f.id} download={f.name}>
+          <a
+            href={'/api/files/' + f.id}
+            download={f.name}
+            onClick={(event) => {
+              if (
+                f.unscanned &&
+                !confirm(
+                  'This file has not been scanned for malware. Download only if you trust the sender.',
+                )
+              )
+                event.preventDefault()
+            }}
+          >
             {f.name}
-            <small>{size(f.bytes)}</small>
+            <small>
+              {size(f.bytes)}
+              {f.unscanned && ' · Unscanned'}
+            </small>
           </a>
           <Download size={16} />
         </>
@@ -169,7 +184,7 @@ export function Composer({
     ) {
       toggle(false)
       send()
-      input.current.focus()
+      input.current.focus({ preventScroll: true })
     }
   }
   return (
@@ -233,7 +248,7 @@ export function Composer({
               onClick={() => {
                 update({ text: (draft.text + x).slice(0, 3000) })
                 toggle(false)
-                input.current.focus()
+                input.current.focus({ preventScroll: true })
               }}
             >
               {x}
@@ -254,7 +269,7 @@ export function Composer({
         />
         <button
           disabled={!maxFile || draft.busy}
-          title={maxFile ? "Attach files" : "Uploads disabled on this server"}
+          title={maxFile ? 'Attach files' : 'Uploads disabled on this server'}
           aria-label="Attach files"
           onClick={() => picker.current.click()}
         >
@@ -263,12 +278,13 @@ export function Composer({
         <textarea
           rows="1"
           ref={input}
-          disabled={draft.busy}
+          aria-busy={draft.busy}
           aria-label="Message"
           placeholder={room.peer ? 'Message…' : 'Message ' + room.name}
           value={draft.text}
           maxLength={3000}
           onChange={(e) => {
+            if (draft.busy) return
             update({ text: e.target.value })
             typing()
           }}
@@ -292,6 +308,7 @@ export function Composer({
         </button>
         <button
           className="primary"
+          onMouseDown={(event) => event.preventDefault()}
           aria-label="Send"
           disabled={
             disabled ||

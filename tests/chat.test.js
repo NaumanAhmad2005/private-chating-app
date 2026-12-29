@@ -62,11 +62,12 @@ test('isolation, retries, reconnection, files and cleanup', async (t) => {
   await assert.rejects(b.send(publicId))
   const { id: room } = await a.call('dialog', { peer: b.id })
   await assert.rejects(history(c, room))
+  const content = 'multi-part file '.repeat(40000)
   const upload = async (name = 'file.txt') =>
     (
       await a.api('files?room=' + room + '&name=' + name, {
         method: 'POST',
-        body: 'hello',
+        body: content,
       })
     ).json()
   await assert.rejects(upload('file.exe'))
@@ -79,7 +80,16 @@ test('isolation, retries, reconnection, files and cleanup', async (t) => {
   b.socket.connect()
   await once(b.socket, 'connect')
   assert.equal((await history(b, room))[0].id, m.id)
-  assert.equal(await (await b.api(path)).text(), 'hello')
+  assert((await (await b.api(path)).text()) === content)
+  if (process.env.UPLOAD_STORAGE === 'postgres') {
+    assert(
+      (
+        await pool.query('SELECT part FROM file_chunks WHERE file_id=$1', [
+          f.id,
+        ])
+      ).rowCount >= 3,
+    )
+  }
   await assert.rejects(c.api(path))
   await assert.rejects(b.call('delete', { room, id: m.id }))
   await b.call('report', { room, id: m.id, reason: 'Spam' })
@@ -91,6 +101,11 @@ test('isolation, retries, reconnection, files and cleanup', async (t) => {
   await cleanup()
   assert.equal(
     (await pool.query('SELECT FROM files WHERE id=$1', [f.id])).rowCount,
+    0,
+  )
+  assert.equal(
+    (await pool.query('SELECT part FROM file_chunks WHERE file_id=$1', [f.id]))
+      .rowCount,
     0,
   )
   await a.api('session', { method: 'DELETE' })

@@ -6,14 +6,23 @@ import App from './App'
 createRoot(document.getElementById('root')).render(<App />)
 if (import.meta.env.PROD && navigator.serviceWorker)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
-if (window.visualViewport) {
-  const resize = () => {
-    document.documentElement.style.setProperty(
-      '--height',
-      window.visualViewport.height + 'px',
-    )
-    window.scrollTo(0, 0)
+// Mobile browsers may pan the visual viewport as well as shrink it.
+const viewport = window.visualViewport
+if (viewport) {
+  let frame
+  const syncViewport = () => {
+    const style = document.documentElement.style
+    // Preserve native pinch zoom and panning.
+    if (Math.abs(viewport.scale - 1) > 0.01) return
+    style.setProperty('--height', viewport.height + 'px')
+    style.setProperty('--viewport-top', viewport.offsetTop + 'px')
   }
-  window.visualViewport.addEventListener('resize', resize)
-  resize()
+  const schedule = () => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(syncViewport)
+  }
+  viewport.addEventListener('resize', schedule)
+  viewport.addEventListener('scroll', schedule)
+  window.addEventListener('pageshow', schedule)
+  syncViewport()
 }

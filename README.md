@@ -9,6 +9,8 @@ Select **Enter Blur Talk** to open the global lounge without a login code, inclu
 
 Rooms close after 24 hours. New private rooms end-to-end encrypt messages, files and filenames in the browser. Room names, membership, timing and sizes remain visible to the service. Public rooms are readable by the service. One-to-one chats encrypt text only. Local preview links work on the same computer. See [security limits](docs/operations.md#room-invites) before sharing sensitive information.
 
+Use the paperclip to attach up to four files. The app checks each upload against the server’s file limit. Unscanned files carry a download warning and have no automatic preview. Download files only from senders you trust. See [storage options and limits](docs/operations.md#files).
+
 ## Local setup
 
 Use Node 22.24 or compatible newer LTS, npm and PostgreSQL 17. Run from the repository root. Use a fresh checkout for npm ci because this repository historically tracked dependencies and generated output. npm ci replaces node_modules.

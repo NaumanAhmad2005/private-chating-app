@@ -253,8 +253,7 @@ function Chat({ info, theme }) {
     [modal, panel] = useState(''),
     [toast, note] = useState(''),
     [reports, list] = useState([])
-  const end = useRef(),
-    timer = useRef(),
+  const timer = useRef(),
     scroll = useRef(),
     stick = useRef(true)
   function notice(v) {
@@ -286,8 +285,16 @@ function Chat({ info, theme }) {
     ['dm', 'Direct messages'],
   ]
   const items = rooms.filter((c) => c.unread)
-  useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: 'end' })
+  React.useLayoutEffect(() => {
+    const thread = scroll.current
+    const follow = () => {
+      if (stick.current && thread.clientHeight)
+        thread.scrollTop = thread.scrollHeight
+    }
+    follow()
+    const resize = new ResizeObserver(follow)
+    resize.observe(thread)
+    return () => resize.disconnect()
   }, [messages.at(-1)?.id, active, menu])
   const run = (fn) => async () => {
     try {
@@ -572,7 +579,9 @@ function Chat({ info, theme }) {
                           aria-label="Reply"
                           onClick={() => {
                             composer.update({ reply: m })
-                            document.querySelector('textarea')?.focus()
+                            document
+                              .querySelector('textarea')
+                              ?.focus({ preventScroll: true })
                           }}
                         >
                           <Reply />
@@ -618,7 +627,6 @@ function Chat({ info, theme }) {
               )}
             </>
           )}
-          <div ref={end} />
         </div>
         <div className="hint">
           {chat.typing ? (
@@ -801,9 +809,5 @@ export default function App() {
         )}
       </div>
     )
-  return info.user ? (
-    <Chat info={info} theme={theme} />
-  ) : (
-    <Join theme={theme} />
-  )
+  return info.user ? <Chat info={info} theme={theme} /> : <Join theme={theme} />
 }
