@@ -78,7 +78,7 @@ app.get(
   wrap(async (req, res) => {
     await Promise.all([
       pool.query(
-        'SELECT invite_digest FROM public_rooms, room_members LIMIT 0',
+        'SELECT vault, invite_digest FROM public_rooms, room_members LIMIT 0',
       ),
       storage.ready(),
     ])
@@ -104,6 +104,7 @@ app.get('/api/session', (req, res) =>
   res.json({
     user: req.user,
     mock: config.mock,
+    roomSalt: app.locals.roomSalt,
     maxFile: config.maxFile,
   }),
 )
@@ -428,8 +429,11 @@ try {
   })
   await listener.query('LISTEN blur')
   await listener.query(
-    'SELECT invite_digest FROM public_rooms, room_members LIMIT 0',
+    'SELECT vault, invite_digest FROM public_rooms, room_members LIMIT 0',
   )
+  app.locals.roomSalt = (
+    await listener.query('SELECT salt FROM room_kdf')
+  ).rows[0].salt
   ready = true
   http.setTimeout(120000)
   http.listen(config.port, config.production ? '0.0.0.0' : '127.0.0.1', () =>

@@ -65,7 +65,16 @@ export async function upload(req, res) {
     'Invalid file size',
     413,
   )
-  await access(u, room)
+  const scope = await access(u, room)
+  if (scope.restricted)
+    check(
+      scope.vault &&
+        name === 'encrypted.bin' &&
+        req.headers['content-type'] === 'application/vnd.blur.sealed' &&
+        bytes > 28,
+      'Encrypted file required.',
+      400,
+    )
   await limit('files' + u.id, 30)
   check(active < 12, 'Upload queue full', 503)
   active++
@@ -90,7 +99,10 @@ export async function upload(req, res) {
       )
     })
     await storage.put(file.id, req)
-    const mime = await inspect(file.id, name)
+    // Sealed files never enter the server-side plaintext scanning pipeline.
+    const mime = scope.restricted
+      ? 'application/vnd.blur.sealed'
+      : await inspect(file.id, name)
     await pool.query('UPDATE files SET mime=$1 WHERE id=$2', [mime, file.id])
     res.json({ ...file, mime, name, bytes })
   } catch (err) {

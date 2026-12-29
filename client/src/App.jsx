@@ -27,7 +27,7 @@ import {
   EyeOff,
 } from 'lucide-react'
 import { api, useSocket } from './hooks/useSocket'
-import { generate, forget } from './utils/encryption'
+import { generate, forget, keyStore } from './utils/encryption'
 import { RoomForm, Invite, inviteFromHash } from './components/Rooms'
 import { Composer, Files } from './components/MessageInput'
 function Brand() {
@@ -166,11 +166,11 @@ function Join({ info, theme }) {
 function Privacy() {
   return (
     <p>
-      Public rooms are visible to everyone. Private rooms are invite-only. The
-      service can read both types of room. Only direct message text uses browser
-      encryption with server-provided keys. Files, filenames and messaging
-      metadata are visible to the service. Avoid identifying details. Losing
-      browser storage can end access.
+      Public posts are visible to everyone. New private rooms encrypt text,
+      files and filenames on your device. Direct messages encrypt text only. The
+      service sees room names, membership, timing, sizes and direct-message
+      files. Use a unique, hard-to-guess password and share invitations
+      privately. Losing browser storage can end access.
     </p>
   )
 }
@@ -241,7 +241,7 @@ function Directory({ start }) {
 }
 function Chat({ info, theme }) {
   const { user, maxFile } = info
-  const [invites, setInvites] = useState({})
+
   const [initialCode, setInitialCode] = useState('')
   useEffect(() => {
     function followInvite() {
@@ -275,21 +275,15 @@ function Chat({ info, theme }) {
     panel('')
     stick.current = true
   }
-  const chat = useSocket(user, active, open, notice)
+  const chat = useSocket(user, active, open, notice, info.roomSalt)
   const { room, rooms, online, status, call, composer, refresh } = chat
-  async function createRoom(name, visibility) {
-    const { id, code } = await chat.enterRoom('createRoom', {
+  async function createRoom(name, visibility, password) {
+    const group = await chat.enterRoom('createRoom', {
       name,
       visibility,
+      password,
     })
-    if (code) {
-      setInvites((prev) => ({ ...prev, [id]: code }))
-      panel('Invite people')
-    }
-  }
-  async function renewInvite() {
-    const { code } = await call('renewInvite', { room: active })
-    setInvites((prev) => ({ ...prev, [active]: code }))
+    if (group.restricted) panel('Invite people')
   }
   const messages = chat.messages.filter((m) => m.room === active)
   const dm = room?.peer
@@ -471,7 +465,7 @@ function Chat({ info, theme }) {
                   : room?.scope || 'Connecting…'}
             </small>
           </div>
-          {room?.restricted && room.owner && (
+          {room?.vault && room.owner && (
             <button
               className="invite-people"
               aria-label="Invite people"
@@ -644,14 +638,18 @@ function Chat({ info, theme }) {
             </>
           ) : (
             <>
-              <ShieldCheck />
+              {room?.vault ? <LockKeyhole /> : <ShieldCheck />}
               {room?.restricted
-                ? 'Invite only · Room messages are visible to the service.'
+                ? room.vault
+                  ? 'End-to-end encrypted · Files are unscanned'
+                  : 'Older room · Read only · Previously unencrypted'
                 : 'Use your alias. Keep personal details private.'}
             </>
           )}
         </div>
-        {room && <Composer key={active} {...composer} maxFile={maxFile} />}
+        {room && (!room.restricted || room.vault) && (
+          <Composer key={active} {...composer} maxFile={maxFile} />
+        )}
       </section>
       <aside className="directory">
         <header>
@@ -672,11 +670,11 @@ function Chat({ info, theme }) {
             <RoomForm
               key={initialCode}
               initialCode={initialCode}
-              join={(code) => chat.enterRoom('joinRoom', { code })}
+              join={(data) => chat.enterRoom('joinRoom', data)}
             />
           ) : modal === 'Invite people' ? (
             room?.restricted && room.owner ? (
-              <Invite room={room} code={invites[active]} renew={renewInvite} />
+              <Invite room={room} user={user} renew={chat.replacePassword} />
             ) : (
               <p>Room unavailable.</p>
             )
@@ -783,6 +781,7 @@ export default function App() {
     api('session')
       .then((value) => {
         if (!value.user) forget()
+        else keyStore().catch(() => {})
         set(value)
       })
       .catch(() => fail(true))

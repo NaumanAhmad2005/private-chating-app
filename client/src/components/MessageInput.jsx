@@ -1,3 +1,4 @@
+import { sealFile } from '../utils/roomCrypto'
 import React, { useRef, useState } from 'react'
 import {
   Paperclip,
@@ -10,19 +11,59 @@ import {
 } from 'lucide-react'
 export const size = (n) =>
   n < 1048576 ? Math.ceil(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'
+function SealedFile({ file }) {
+  const [status, setStatus] = useState('')
+  async function download() {
+    if (
+      !confirm(
+        'This encrypted attachment could not be malware-scanned. Download only if you trust the sender.',
+      )
+    )
+      return
+    setStatus('Decrypting…')
+    try {
+      const url = URL.createObjectURL(await file.unlock())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = file.name
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 30000)
+      setStatus('')
+    } catch {
+      setStatus('Unable to verify or download file. Try again.')
+    }
+  }
+  return (
+    <button onClick={download} disabled={status === 'Decrypting…'}>
+      <FileText />
+      <span>
+        {file.name}
+        <small>{status || size(file.bytes) + ' · Encrypted'}</small>
+      </span>
+      <Download size={16} />
+    </button>
+  )
+}
 export function Files({ files }) {
   return files.map((f) => (
     <div key={f.id} className="file">
-      {f.mime.startsWith('image/') && f.bytes <= 4194304 ? (
-        <Preview f={f} />
+      {f.unlock ? (
+        <SealedFile file={f} />
       ) : (
-        <FileText />
+        <>
+          {' '}
+          {f.mime.startsWith('image/') && f.bytes <= 4194304 ? (
+            <Preview f={f} />
+          ) : (
+            <FileText />
+          )}
+          <a href={'/api/files/' + f.id} download={f.name}>
+            {f.name}
+            <small>{size(f.bytes)}</small>
+          </a>
+          <Download size={16} />
+        </>
       )}
-      <a href={'/api/files/' + f.id} download={f.name}>
-        {f.name}
-        <small>{size(f.bytes)}</small>
-      </a>
-      <Download size={16} />
     </div>
   ))
 }
@@ -48,6 +89,7 @@ function Preview({ f }) {
   return url ? <img src={url} alt="Image preview" /> : <FileText />
 }
 export function Composer({
+  user,
   room,
   draft,
   update,
@@ -59,9 +101,9 @@ export function Composer({
   const input = useRef(),
     picker = useRef()
   const [emoji, toggle] = useState(false)
-  function upload(item) {
+  async function upload(item) {
     const { file } = item
-    if (!file.size || file.size > maxFile) {
+    if (!file.size || file.size + (room.restricted ? 28 : 0) > maxFile) {
       item.error = 'Size limit ' + size(maxFile)
       update()
       return
@@ -69,14 +111,31 @@ export function Composer({
     const xhr = (item.xhr = new XMLHttpRequest())
     item.error = null
     item.percent = 0
+    let payload = file
+    if (room.restricted) {
+      try {
+        if (!room.vault) throw Error('Read-only room')
+        const { blob, tag } = await sealFile(user, room, file)
+        if (item.cancelled) return
+        item.tag = tag
+        payload = blob
+      } catch (err) {
+        item.error = err.message
+        update()
+        return
+      }
+    }
     xhr.open(
       'POST',
-      '/api/files?room=' + room.id + '&name=' + encodeURIComponent(file.name),
+      '/api/files?room=' +
+        room.id +
+        '&name=' +
+        encodeURIComponent(room.restricted ? 'encrypted.bin' : file.name),
     )
     xhr.responseType = 'json'
     xhr.timeout = 100000
     xhr.upload.onprogress = (e) => {
-      item.percent = Math.round((e.loaded / file.size) * 100)
+      item.percent = Math.round((e.loaded / payload.size) * 100)
       update()
     }
     xhr.onloadend = () => {
@@ -84,7 +143,7 @@ export function Composer({
       else item.error = xhr.response?.error || 'Upload failed'
       update()
     }
-    xhr.send(file)
+    xhr.send(payload)
   }
   function add(list) {
     if (list.length + draft.files.length > 4) {
@@ -151,6 +210,7 @@ export function Composer({
             disabled={draft.busy}
             aria-label="Remove file"
             onClick={() => {
+              item.cancelled = true
               item.xhr?.abort()
               draft.files.splice(i, 1)
               update({ nonce: null })

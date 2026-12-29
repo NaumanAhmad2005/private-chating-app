@@ -1,3 +1,12 @@
+import {
+  credential,
+  newInvites,
+  openKey,
+  rememberRoom,
+  roomSecret,
+  sealMessage,
+  openMessage,
+} from '../utils/roomCrypto'
 import { io } from 'socket.io-client'
 import { useEffect, useRef, useState } from 'react'
 import { shared, decrypt, encrypt } from '../utils/encryption'
@@ -12,7 +21,7 @@ export async function api(path, method = 'GET', body) {
   if (!r.ok) throw Error(value.error)
   return value
 }
-export function useSocket(user, active, open, notice) {
+export function useSocket(user, active, open, notice, siteSalt) {
   const [rooms, setRooms] = useState([]),
     [messages, setMessages] = useState([]),
     [online, setOnline] = useState(false),
@@ -47,12 +56,51 @@ export function useSocket(user, active, open, notice) {
           ],
     )
   }
+  const [unlocked, unlock] = useState(0)
   async function enterRoom(event, data) {
-    const { code, ...group } = await call(event, data)
+    let keys, group
+    if (event === 'joinRoom') {
+      const c = await credential(data.method, data.secret, siteSalt)
+      const response = await call('joinRoom', {
+        method: data.method,
+        auth: c.auth,
+      })
+      keys = {
+        key: await openKey(c, response),
+        link:
+          response.owner && data.method === 'link' ? data.secret : undefined,
+      }
+      const { wrapped, ...metadata } = response
+      group = metadata
+    } else {
+      const { name, visibility, password } = data
+      if (visibility === 'private') keys = await newInvites(password, siteSalt)
+      group = await call('createRoom', {
+        name,
+        visibility,
+        encryption: keys ? { vault: keys.vault, ...keys.packet } : undefined,
+      })
+    }
+    if (keys) {
+      if (!group.vault || !group.restricted)
+        throw Error('Encrypted rooms are unavailable. Refresh Blur Talk.')
+      await rememberRoom(user, group, keys.key, keys.link)
+      unlock((v) => v + 1)
+    }
     s.ticket = (s.ticket || 0) + 1
     addRoom(group)
     open(group.id)
-    return { id: group.id, code }
+    return group
+  }
+  async function replacePassword(password) {
+    const current = await roomSecret(user, room)
+    const keys = await newInvites(password, siteSalt, {
+      key: current.key,
+      vault: room.vault,
+    })
+    await call('renewInvite', { room: room.id, ...keys.packet })
+    await rememberRoom(user, room, keys.key, keys.link)
+    return keys.link
   }
   async function refresh() {
     const ticket = (s.ticket = (s.ticket || 0) + 1)
@@ -151,10 +199,23 @@ export function useSocket(user, active, open, notice) {
       return
     }
     let live = true
-    const key = room.peer ? shared(user.pub, room.pub).catch(() => null) : null
+    const key = room.vault
+      ? roomSecret(user, room)
+          .then((r) => r.key)
+          .catch(() => null)
+      : room.peer
+        ? shared(user.pub, room.pub).catch(() => null)
+        : null
     s.key = key
     async function receive(rows, older = false) {
       const k = await key
+      if (room.vault && !k) {
+        if (live)
+          setStatus(
+            'Join again with the room password or invite link to unlock messages.',
+          )
+        return
+      }
       if (room.peer && !k) {
         if (live)
           setStatus(
@@ -162,11 +223,13 @@ export function useSocket(user, active, open, notice) {
           )
         return
       }
-      const decoded = k
-        ? await Promise.all(
-            rows.map(async (m) => ({ ...m, body: await decrypt(k, m.body) })),
-          )
-        : rows
+      const decoded = room.vault
+        ? await Promise.all(rows.map((m) => openMessage(k, m)))
+        : k
+          ? await Promise.all(
+              rows.map(async (m) => ({ ...m, body: await decrypt(k, m.body) })),
+            )
+          : rows
       if (!live) return
       setStatus('')
       setMessages((list) => {
@@ -197,7 +260,7 @@ export function useSocket(user, active, open, notice) {
       live = false
       s.receive = null
     }
-  }, [active, online, room?.id])
+  }, [active, online, room?.id, unlocked])
   const last = messages.at(-1)
   useEffect(() => {
     if (!online || !last || last.room !== active) return
@@ -231,16 +294,25 @@ export function useSocket(user, active, open, notice) {
               (15 >> (Number(c) / 4)))
           ).toString(16),
         )
-      const body = room.peer
-        ? await encrypt(await s.key, draft.text.trim())
-        : draft.text.trim()
-      await call('send', {
-        body,
+      const message = {
         nonce: draft.nonce,
         room: active,
         files: draft.files.map((f) => f.id),
         reply: draft.reply?.id,
-      })
+      }
+      const text = draft.text.trim()
+      let body
+      if (room.restricted) {
+        if (!room.vault) throw Error('Legacy rooms are read-only.')
+        const { key } = await roomSecret(user, room)
+        body = await sealMessage(
+          key,
+          { ...message, sender: user.id },
+          text,
+          draft.files.map((f) => ({ id: f.id, name: f.file.name, tag: f.tag })),
+        )
+      } else body = room.peer ? await encrypt(await s.key, text) : text
+      await call('send', { ...message, body })
       Object.assign(draft, {
         text: '',
         files: [],
@@ -268,7 +340,9 @@ export function useSocket(user, active, open, notice) {
     history: s.history,
     reload: s.reload,
     enterRoom,
+    replacePassword,
     composer: {
+      user,
       draft,
       update,
       send,

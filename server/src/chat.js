@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto'
 import { z } from 'zod'
 import { config } from './config.js'
 import { pool, row, check, transaction, limit, notify, hash } from './db.js'
@@ -15,7 +14,7 @@ export async function access(u, id, db = pool) {
   if (id === 'global') return {}
   if (id.startsWith('r:')) {
     const group = await row(
-      `SELECT expires FROM public_rooms WHERE id=$2 AND expires>now() AND ${roomAccess}`,
+      `SELECT expires,vault,invite_digest IS NOT NULL AS restricted FROM public_rooms WHERE id=$2 AND expires>now() AND ${roomAccess}`,
       [u.id, id],
       db,
     )
@@ -37,6 +36,7 @@ export const roomInfo = ({
   id,
   name,
   expires,
+  vault,
   restricted = false,
   owner = false,
 }) => ({
@@ -44,61 +44,81 @@ export const roomInfo = ({
   name,
   expires,
   kind: 'room',
+  vault,
   restricted,
   owner,
   scope: restricted ? 'Private room' : 'Public room',
 })
-const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const newCode = () =>
-  Array.from({ length: 16 }, () => alphabet[randomInt(alphabet.length)]).join(
-    '',
-  )
+// Credentials are separate from the client-side AES keys. Only return a
+// wrapped key for the specific credential presented on join.
+const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+const box = z.string().regex(/^[A-Za-z0-9_-]{80}$/)
+const invites = z
+  .object({
+    passwordAuth: token,
+    passwordBox: box,
+    linkAuth: token,
+    linkBox: box,
+  })
+  .strict()
 const roomFields =
-  'id,name,expires,invite_digest IS NOT NULL AS restricted,creator=$1 AS owner'
+  'id,name,expires,vault,invite_digest IS NOT NULL AS restricted,creator=$1 AS owner'
 async function joinRoom(user, data) {
   await limit('join-room' + user.id, 12)
-  const code = z
-    .string()
-    .max(80)
-    .parse(data.code)
-    .replace(/[\s-]/g, '')
-    .toUpperCase()
-  const invalid = 'Invalid or expired room invite.'
-  check(
-    code.length === 16 && [...code].every((c) => alphabet.includes(c)),
-    invalid,
-  )
+  const { method, auth } = z
+    .object({ method: z.enum(['password', 'link']), auth: token })
+    .strict()
+    .parse(data)
+  const [digest, wrapped] =
+    method === 'link'
+      ? ['link_digest', 'link_box']
+      : ['invite_digest', 'password_box']
   return transaction(async (db) => {
-    // Serialize redemption with code replacement.
     const group = await row(
-      `SELECT ${roomFields} FROM public_rooms WHERE invite_digest=$2 AND expires>now() FOR UPDATE`,
-      [user.id, hash(code)],
+      `SELECT ${roomFields},${wrapped} AS wrapped FROM public_rooms WHERE ${digest}=$2 AND vault IS NOT NULL AND expires>now() FOR UPDATE`,
+      [user.id, hash(auth)],
       db,
     )
-    check(group, invalid)
+    check(group, 'Incorrect password or expired invitation.')
     await db.query(
       'INSERT INTO room_members(room,member) VALUES($1,$2) ON CONFLICT DO NOTHING',
       [group.id, user.id],
     )
-    return roomInfo(group)
+    return { ...roomInfo(group), wrapped: group.wrapped }
   })
 }
 async function renewInvite(user, data) {
-  const id = room.parse(data.room)
   await limit('renew-room' + user.id, 10)
-  const code = newCode()
-  const result = await row(
-    'UPDATE public_rooms SET invite_digest=$3 WHERE id=$1 AND creator=$2 AND invite_digest IS NOT NULL AND expires>now() RETURNING id',
-    [id, user.id, hash(code)],
-  )
-  check(result, 'Only the room creator can replace an active invite.')
-  return { code }
+  const parsed = invites.extend({ room }).parse(data)
+  const { passwordAuth, passwordBox, linkAuth, linkBox } = parsed
+  try {
+    const updated = await row(
+      `UPDATE public_rooms SET invite_digest=$3,password_box=$4,link_digest=$5,link_box=$6 WHERE id=$1 AND creator=$2 AND vault IS NOT NULL AND expires>now() AND invite_digest<>$3 RETURNING id`,
+      [
+        parsed.room,
+        user.id,
+        hash(passwordAuth),
+        passwordBox,
+        hash(linkAuth),
+        linkBox,
+      ],
+    )
+    check(
+      updated,
+      'Only the creator can change the password. Choose a new password.',
+    )
+    return updated
+  } catch (err) {
+    if (err.code === '23505') check(false, 'Choose a different password.', 409)
+    throw err
+  }
 }
 export async function createRoom(user, data) {
   const input = z
     .object({
       name: z.string().max(100),
       visibility: z.enum(['public', 'private']).default('public'),
+      encryption: invites.extend({ vault: uuid }).optional(),
     })
     .strict()
     .parse(data)
@@ -127,22 +147,37 @@ export async function createRoom(user, data) {
       'Room limit reached. Try again after a room expires.',
       409,
     )
-    const code = input.visibility === 'private' ? newCode() : null
+    const e = input.encryption
+    check(
+      Boolean(e) === (input.visibility === 'private'),
+      'Private rooms require an updated client and password.',
+      400,
+    )
     const created = await row(
-      'INSERT INTO public_rooms(name,creator,invite_digest) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id,name,expires',
-      [name, user.id, code ? hash(code) : null],
+      `INSERT INTO public_rooms(name,creator,invite_digest,vault,password_box,link_digest,link_box)
+    VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING RETURNING id,name,expires,vault`,
+      [
+        name,
+        user.id,
+        e ? hash(e.passwordAuth) : null,
+        e?.vault,
+        e?.passwordBox,
+        e ? hash(e.linkAuth) : null,
+        e?.linkBox,
+      ],
       db,
     )
-    check(created, 'This room already exists.', 409)
-    if (code) {
+    check(
+      created,
+      e ? 'Choose a different room password.' : 'This room already exists.',
+      409,
+    )
+    if (e) {
       await db.query('INSERT INTO room_members(room,member) VALUES($1,$2)', [
         created.id,
         user.id,
       ])
-      return {
-        ...roomInfo({ ...created, restricted: true, owner: true }),
-        code,
-      }
+      return roomInfo({ ...created, restricted: true, owner: true })
     }
     await notify(db, { type: 'room-created', id: created.id })
     return roomInfo(created)
@@ -184,7 +219,7 @@ const schema = z
   .object({
     room,
     nonce: uuid,
-    body: z.string().max(12100),
+    body: z.string().max(15500),
     reply: num.nullish(),
     files: z.array(uuid).max(4).default([]),
   })
@@ -195,13 +230,20 @@ export async function send(u, data) {
   return transaction(async (db) => {
     const d = await access(u, v.room, db)
     check(v.body.trim() || v.files.length, 'Empty message', 400)
-    check(
-      d.id
-        ? !v.body || /^[A-Za-z0-9+/]{38,}={0,2}$/.test(v.body)
-        : v.body.length <= 3000,
-      'Invalid text',
-      400,
-    )
+    if (d.restricted) {
+      check(
+        d.vault && /^e1\.[A-Za-z0-9_-]{39,}$/.test(v.body),
+        'An encrypted message is required. Refresh Blur Talk.',
+        400,
+      )
+    } else
+      check(
+        d.id
+          ? !v.body || /^[A-Za-z0-9+/]{38,}={0,2}$/.test(v.body)
+          : v.body.length <= 3000,
+        'Invalid text',
+        400,
+      )
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [v.room])
     const old = await row(
       'SELECT id,room FROM messages WHERE sender=$1 AND nonce=$2',

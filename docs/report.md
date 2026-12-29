@@ -2,7 +2,11 @@
 
 The previous client-selected recovery name, RAM store, modal DMs and inline images have been replaced by a verified-grant boundary, cookie session, PostgreSQL migration, notification fanout, responsive conversation screens and authenticated HTTP file storage. The redesigned interface includes generated local avatars, themes, a campus illustration, a searchable directory, report and block actions, in-app notifications, replies, typing, per-room drafts and unread counts capped visually at 99+. The old tracked dependencies and client/dist were left in place and excluded from the new deployment path.
 
-## Private rooms
+## Encrypted private rooms
+
+The build and four integration cases passed. Checks covered both entry methods, invalid credentials, stored ciphertext, tamper rejection, file access, cross-process delivery and replacement credentials. The Chrome journey tested password entry, wrong-password handling, invitation links, history after reload and decrypted file contents. These functional checks do not constitute a security audit. Earlier results below apply to earlier versions.
+
+## Original private rooms
 
 The build, four integration tests and the three-profile Chrome journey passed. The checks covered private room discovery denial, room code and link entry, returning after reload, invite replacement, nonmember file and message denial, private report redaction, cross-process delivery and expiry. The first test attempts reused a message ID across rooms and matched two welcome elements. The test fixtures and selectors were corrected and the entire suite passed. The load measurements below predate private rooms.
 

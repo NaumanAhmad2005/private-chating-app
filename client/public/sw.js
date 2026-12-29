@@ -1,4 +1,4 @@
-const name = 'blur-talk-v3'
+const name = 'blur-talk-v4'
 self.addEventListener('install', (e) =>
   e.waitUntil(
     (async () => {

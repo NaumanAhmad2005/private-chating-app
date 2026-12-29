@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { origin } from './client.js'
@@ -55,23 +56,41 @@ try {
   await a.getByRole('button', { name: 'Create room' }).click()
   await a.getByLabel('Room name').fill(secretRoom)
   await a.getByRole('radio', { name: 'Private' }).check()
+  const password = crypto.randomUUID()
+  await a.getByLabel('Room password', { exact: true }).fill(password)
+  await a.getByLabel('Confirm password', { exact: true }).fill(password)
   await a
     .getByRole('dialog')
     .getByRole('button', { name: 'Create room' })
     .click()
-  const code = await a.getByLabel('Room code', { exact: true }).inputValue()
   const link = await a.getByLabel('Invite link', { exact: true }).inputValue()
   assert(link.startsWith(origin + '/#invite='))
   await a.getByRole('button', { name: 'Close', exact: true }).click()
+  assert(!link.includes(password))
+  await a.locator('input[type=file]').setInputFiles({
+    name: 'private.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('test file contents'),
+  })
   await a.locator('textarea').fill('Invite test')
   await a.getByLabel('Send', { exact: true }).click()
   await a.getByText('Invite test', { exact: true }).waitFor()
   await b.getByLabel('Back to conversations').click()
   assert.equal(await b.locator('nav').getByText(secretRoom).count(), 0)
   await b.getByRole('button', { name: 'Join room' }).click()
-  await b.getByLabel('Room code or invite link').fill(code)
+  await b.getByLabel('Room password', { exact: true }).fill(crypto.randomUUID())
+  await b.getByRole('dialog').getByRole('button', { name: 'Join room' }).click()
+  await b.getByText(/Incorrect password/).waitFor()
+  await b.getByLabel('Room password', { exact: true }).fill(password)
   await b.getByRole('dialog').getByRole('button', { name: 'Join room' }).click()
   await b.getByText('Invite test', { exact: true }).waitFor()
+  b.once('dialog', (d) => d.accept())
+  const download = b.waitForEvent('download')
+  await b.getByRole('button', { name: /private.txt/ }).click()
+  assert.equal(
+    await readFile(await (await download).path(), 'utf8'),
+    'test file contents',
+  )
   await layout(b, 320, 640, 'group')
   const c = await browser.newPage({ viewport: { width: 390, height: 780 } })
   c.setDefaultTimeout(6000)
@@ -85,6 +104,20 @@ try {
   await c.locator('nav').getByText(secretRoom).click()
   await c.getByText('Invite test', { exact: true }).waitFor()
   await c.close()
+  await a.getByRole('button', { name: 'Invite people' }).click()
+  await a.getByRole('button', { name: 'Change password' }).click()
+  const replacement = crypto.randomUUID()
+  await a.getByLabel('Room password', { exact: true }).fill(replacement)
+  await a.getByLabel('Confirm password', { exact: true }).fill(replacement)
+  await a.getByRole('button', { name: 'Replace password and link' }).click()
+  await a.getByText('New password and link ready.').waitFor()
+  assert(
+    link !== (await a.getByLabel('Invite link', { exact: true }).inputValue()),
+  )
+  await a.getByRole('button', { name: 'Close', exact: true }).click()
+  await b.locator('textarea').fill('Still here')
+  await b.getByLabel('Send', { exact: true }).click()
+  await a.getByText('Still here', { exact: true }).waitFor()
   const alias = await b
     .locator('footer div')
     .evaluate((x) => x.firstChild.textContent)

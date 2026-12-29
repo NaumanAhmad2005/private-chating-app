@@ -813,3 +813,31 @@ dialog::backdrop {
     padding: 4px;
   }
 }
+.room-form label small,
+.room-form small {
+  text-align: left;
+  margin-top: 7px;
+}
+.room-form .visibility input[type='radio'] {
+  width: 100%;
+}
+dialog:has(.room-form) {
+  max-height: calc(var(--height, 100dvh) - 32px);
+  overflow: auto;
+}
+.file button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+@media (max-width: 400px) {
+  .visibility label {
+    font-size: 13px;
+  }
+  .visibility svg {
+    width: 16px;
+  }
+  .room-form label {
+    margin-top: 12px;
+  }
+}

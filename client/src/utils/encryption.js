@@ -1,4 +1,4 @@
-function keyStore(value) {
+export function keyStore(value, id = 'current') {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('blur-private', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('keys')
@@ -7,12 +7,22 @@ function keyStore(value) {
       const db = request.result
       const tx = db.transaction('keys', 'readwrite'),
         store = tx.objectStore('keys')
+      // Sweep expired room keys on startup and subsequent key accesses.
+      if (value !== null) {
+        const scan = store.openCursor()
+        scan.onsuccess = () => {
+          const cursor = scan.result
+          if (!cursor) return
+          if (cursor.value.expires <= Date.now()) cursor.delete()
+          cursor.continue()
+        }
+      }
       const op =
         value === null
           ? store.clear()
           : value
-            ? store.put(value, 'current')
-            : store.get('current')
+            ? store.put(value, id)
+            : store.get(id)
       tx.oncomplete = () => {
         db.close()
         resolve(op.result)

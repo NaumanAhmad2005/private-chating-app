@@ -3,10 +3,11 @@
 Select **Enter Blur Talk** to open the global lounge. On mobile, use the back arrow to show Rooms. Choose **Create room** and pick a visibility.
 
 - **Public** rooms appear for everyone.
-- **Private** rooms are hidden. The creator gets a room code and an invite link. Choose **Join room** to paste either, or open the link and confirm. Everyone who joins can read earlier messages. Only share invites with people you trust.
-- Use **Invite** in a private room you created to copy or replace the invitation. Save the code before refreshing. Replacing it disables both old formats but keeps current members.
+- **Private** rooms are hidden. Choose and confirm a unique password of 12–128 characters. The password identifies the room, so use a long, unpredictable phrase you have never used elsewhere.
+- In **Join room**, enter that password or paste a separate invite link. Opening the link also works. Both methods unlock earlier messages and files. Keep both secrets private.
+- **Invite people → Change password** replaces both the password and the link. Existing members keep access. Create a new room to start with a different group.
 
-Rooms close after 24 hours. The service can read room messages and files. For browser-encrypted one-to-one text, choose someone from Members. Local preview links work on the same computer.
+Rooms close after 24 hours. New private rooms end-to-end encrypt messages, files and filenames in the browser. Room names, membership, timing and sizes remain visible to the service. Public rooms are readable by the service. One-to-one chats encrypt text only. Local preview links work on the same computer. See [security limits](docs/operations.md#room-invites) before sharing sensitive information.
 
 ## Local setup
 
