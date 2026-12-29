@@ -1,6 +1,6 @@
 # Blur Talk
 
-Select **Enter Blur Talk** to open the global lounge. On mobile, use the back arrow to show Rooms. Choose **Create room** and pick a visibility.
+Select **Enter Blur Talk** to open the global lounge without a login code, including in production. On mobile, use the back arrow to show Rooms. Choose **Create room** and pick a visibility.
 
 - **Public** rooms appear for everyone.
 - **Private** rooms are hidden. Choose and confirm a unique password of 12–128 characters. The password identifies the room, so use a long, unpredictable phrase you have never used elsewhere.

@@ -267,10 +267,6 @@ form small {
   color: var(--accent);
   padding: 0;
 }
-.mock {
-  margin-top: 28px;
-  font-size: 11px;
-}
 .workspace {
   display: grid;
   grid-template-columns: 268px minmax(0, 1fr) 274px;

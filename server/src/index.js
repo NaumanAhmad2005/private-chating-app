@@ -103,7 +103,6 @@ app.use(
 app.get('/api/session', (req, res) =>
   res.json({
     user: req.user,
-    mock: config.mock,
     roomSalt: app.locals.roomSalt,
     maxFile: config.maxFile,
   }),
@@ -135,14 +134,14 @@ app.post(
       }
     const token = randomBytes(32).toString('base64url')
     const u = await transaction(async (db) => {
-      const grant =
-        config.mock && !voucher
-          ? { moderator: false }
-          : await row(
-              'DELETE FROM vouchers WHERE digest=$1 AND institute=$2 AND expires>now() RETURNING moderator',
-              [hash(voucher || ''), 'community'],
-              db,
-            )
+      // Public entry always creates a regular member. Only a verified grant can elevate privileges.
+      const grant = !voucher
+        ? { moderator: false }
+        : await row(
+            'DELETE FROM vouchers WHERE digest=$1 AND institute=$2 AND expires>now() RETURNING moderator',
+            [hash(voucher), 'community'],
+            db,
+          )
       check(grant, 'Invalid or expired access code')
       return row(
         'INSERT INTO members(digest,alias,institute,moderator,pub) VALUES($1,$2,$3,$4,$5) RETURNING id',

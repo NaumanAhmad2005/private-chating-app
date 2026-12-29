@@ -33,16 +33,14 @@ if (
 if (
   production &&
   (!env.DATABASE_URL ||
-    (!uploadsDisabled && (!env.FILE_ROOT || !env.SCAN_COMMAND)) ||
-    env.MOCK_VERIFICATION !== 'false')
+    (!uploadsDisabled && (!env.FILE_ROOT || !env.SCAN_COMMAND)))
 )
   throw Error(
-    'Configure database, private file storage, scanner and disable mock verification',
+    'Configure the database and, when uploads are enabled, private storage and a scanner',
   )
 export const config = {
   production,
   origins,
-  mock: !production && env.MOCK_VERIFICATION !== 'false',
   port: integer('PORT', 3001, 65535),
   hops: z.coerce
     .number()

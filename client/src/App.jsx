@@ -75,7 +75,7 @@ function Modal({ title, close, children }) {
     </dialog>
   )
 }
-function Join({ info, theme }) {
+function Join({ theme }) {
   const [error, set] = useState(''),
     [busy, wait] = useState(false),
     [rules, show] = useState(false)
@@ -83,8 +83,7 @@ function Join({ info, theme }) {
     e.preventDefault()
     wait(true)
     try {
-      const form = Object.fromEntries(new FormData(e.target))
-      await api('session', 'POST', { ...form, pub: await generate() })
+      await api('session', 'POST', { pub: await generate() })
       location.reload()
     } catch (err) {
       set(err.message)
@@ -120,12 +119,6 @@ function Join({ info, theme }) {
               ? 'Enter Blur Talk to join a private room with a generated alias.'
               : 'Join the global lounge, create a public or private room, or message someone directly.'}
           </p>
-          {!info.mock && (
-            <label>
-              One-time access code
-              <input name="voucher" required autoComplete="off" />
-            </label>
-          )}
           <div className="benefits">
             <span>
               <EyeOff />
@@ -811,6 +804,6 @@ export default function App() {
   return info.user ? (
     <Chat info={info} theme={theme} />
   ) : (
-    <Join info={info} theme={theme} />
+    <Join theme={theme} />
   )
 }

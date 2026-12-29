@@ -37,6 +37,9 @@ test('isolation, retries, reconnection, files and cleanup', async (t) => {
   t.after(async () => {
     for (const x of [a, b, c]) x.socket.close()
   })
+  const session = await (await a.api('session')).json()
+  assert.equal(session.user.moderator, false)
+  assert.equal('mock' in session, false)
   const history = (x, room) => x.call('history', { room })
   await assert.rejects(history(b, 'north-general'))
   await assert.rejects(c.send('collab'))

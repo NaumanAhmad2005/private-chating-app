@@ -24,7 +24,7 @@ async function member(width) {
   p.on('pageerror', (e) => errors.push(e.name))
   await p.goto(origin)
   await p.getByRole('button', { name: 'Enter Blur Talk' }).waitFor()
-  assert.equal(await p.locator('select').count(), 0)
+  assert.equal(await p.locator('select, form input').count(), 0)
   await layout(p, width, 800, 'join')
 
   await p.getByRole('button', { name: 'Enter Blur Talk' }).click()

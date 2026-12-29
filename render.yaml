@@ -11,8 +11,6 @@ services:
         value: production
       - key: NODE_VERSION
         value: 22.24.0
-      - key: MOCK_VERIFICATION
-        value: "false"
       - key: ALLOWED_ORIGINS
         sync: false
       - key: DATABASE_URL
