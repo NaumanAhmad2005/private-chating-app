@@ -9,7 +9,7 @@ Select **Enter Blur Talk** to open the global lounge without a login code, inclu
 
 Rooms close after 24 hours. New private rooms end-to-end encrypt messages, files and filenames in the browser. Room names, membership, timing and sizes remain visible to the service. Public rooms are readable by the service. One-to-one chats encrypt text only. Local preview links work on the same computer. See [security limits](docs/operations.md#room-invites) before sharing sensitive information.
 
-Use the paperclip to attach up to four files. The app checks each upload against the server’s file limit. Unscanned files carry a download warning and have no automatic preview. Download files only from senders you trust. See [storage options and limits](docs/operations.md#files).
+Use the paperclip to attach up to four files. The app checks each upload against the server’s file limit. PNG, JPEG, WebP and GIF images appear in chat. Tap an image to enlarge it. Unscanned files carry a download warning. Download files only from senders you trust. See [storage options and limits](docs/operations.md#files).
 
 ## Local setup
 

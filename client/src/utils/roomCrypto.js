@@ -196,8 +196,8 @@ export async function openMessage(key, m) {
         name: meta.name,
         tag: meta.tag,
         bytes: f.bytes - 28,
-        unlock: async () => {
-          const res = await fetch('/api/files/' + f.id)
+        unlock: async (signal) => {
+          const res = await fetch('/api/files/' + f.id, { signal })
           if (!res.ok) throw Error()
           const packed = new Uint8Array(await res.arrayBuffer())
           if (b64(packed.slice(0, 12)) !== meta.tag) throw Error()

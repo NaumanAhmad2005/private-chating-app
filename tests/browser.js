@@ -4,6 +4,25 @@ import assert from 'node:assert/strict'
 import { origin } from './client.js'
 const browser = await chromium.launch({ channel: 'chrome' })
 const errors = []
+const photo = {
+  name: 'photo.png',
+  mimeType: 'image/png',
+  buffer: await readFile('client/public/logo-192.png'),
+}
+async function preview(page) {
+  const button = page.getByRole('button', { name: 'Enlarge photo.png' })
+  await button.waitFor()
+  await button.locator('img').evaluate((img) => img.decode())
+  assert.equal(
+    await button.locator('img').evaluate((img) => img.naturalWidth),
+    192,
+  )
+  await button.click()
+  const viewer = page.getByRole('dialog', { name: 'Image preview' })
+  await viewer.locator('img').evaluate((img) => img.decode())
+  await viewer.getByLabel('Close preview').click()
+  await viewer.waitFor({ state: 'hidden' })
+}
 async function layout(p, width, height, label) {
   await p.setViewportSize({ width, height })
   await p.waitForTimeout(200)
@@ -49,14 +68,18 @@ try {
   await a.getByLabel('Attach files').click()
   await (
     await chooser
-  ).setFiles({
-    name: 'notes.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('hello from desktop'),
-  })
+  ).setFiles([
+    photo,
+    {
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('hello from desktop'),
+    },
+  ])
   await a.locator('textarea').fill('Hello room')
   await a.getByLabel('Send', { exact: true }).click()
   await b.getByText('Hello room', { exact: true }).waitFor()
+  await preview(b)
   const attachment = b.getByRole('link', { name: /notes.txt/ })
   await attachment.waitFor()
   if (!process.env.SCAN_COMMAND) {
@@ -124,11 +147,15 @@ try {
   assert(link.startsWith(origin + '/#invite='))
   await a.getByRole('button', { name: 'Close', exact: true }).click()
   assert(!link.includes(password))
-  await a.locator('input[type=file]').setInputFiles({
-    name: 'private.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('test file contents'),
-  })
+  await a.locator('input[type=file]').setInputFiles([
+    photo,
+    { ...photo, name: 'invalid.png', buffer: Buffer.from('<svg></svg>') },
+    {
+      name: 'private.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('test file contents'),
+    },
+  ])
   await a.locator('textarea').fill('Invite test')
   await a.getByLabel('Send', { exact: true }).click()
   await a.getByText('Invite test', { exact: true }).waitFor()
@@ -141,6 +168,9 @@ try {
   await b.getByLabel('Room password', { exact: true }).fill(password)
   await b.getByRole('dialog').getByRole('button', { name: 'Join room' }).click()
   await b.getByText('Invite test', { exact: true }).waitFor()
+  await preview(b)
+  await b.getByText('Preview unavailable').waitFor()
+  assert.equal(await b.locator('.photo img').count(), 1)
   b.once('dialog', (d) => d.accept())
   const download = b.waitForEvent('download')
   await b.getByRole('button', { name: /private.txt/ }).click()
@@ -160,6 +190,7 @@ try {
   await c.getByLabel('Back to conversations').click()
   await c.locator('nav').getByText(secretRoom).click()
   await c.getByText('Invite test', { exact: true }).waitFor()
+  await preview(c)
   await c.close()
   await a.getByRole('button', { name: 'Invite people' }).click()
   await a.getByRole('button', { name: 'Change password' }).click()
@@ -195,13 +226,17 @@ try {
   await b.getByLabel('Attach files').click()
   await (
     await mobileChooser
-  ).setFiles({
-    name: 'long'.repeat(30) + '.txt',
-    mimeType: 'text/plain',
-    buffer: Buffer.from('notes'),
-  })
+  ).setFiles([
+    photo,
+    {
+      name: 'long'.repeat(30) + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('notes'),
+    },
+  ])
   await send(b, 'reply test')
   await a.getByText('reply test', { exact: true }).waitFor()
+  await preview(a)
   await a.locator('blockquote').filter({ hasText: 'private test' }).waitFor()
   await a.getByLabel('Read', { exact: true }).first().waitFor()
   await layout(b, 320, 480, 'private')

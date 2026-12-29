@@ -44,19 +44,28 @@ function SealedFile({ file }) {
     </button>
   )
 }
+const formats = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+}
+function previewType(file) {
+  const ext = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase()
+  const type = formats[ext]
+  return type && (file.unlock || file.mime === type) ? type : null
+}
+
 export function Files({ files }) {
-  return files.map((f) => (
-    <div key={f.id} className="file">
-      {f.unlock ? (
-        <SealedFile file={f} />
-      ) : (
-        <>
-          {' '}
-          {!f.unscanned && f.mime.startsWith('image/') && f.bytes <= 4194304 ? (
-            <Preview f={f} />
-          ) : (
-            <FileText />
-          )}
+  return files.map((f) => {
+    const type = previewType(f)
+    return (
+      <div key={f.id} className={type ? 'file picture' : 'file'}>
+        {type && <Preview file={f} type={type} />}
+        {f.unlock ? (
+          <SealedFile file={f} />
+        ) : (
           <a
             href={'/api/files/' + f.id}
             download={f.name}
@@ -70,38 +79,122 @@ export function Files({ files }) {
                 event.preventDefault()
             }}
           >
-            {f.name}
-            <small>
-              {size(f.bytes)}
-              {f.unscanned && ' · Unscanned'}
-            </small>
+            {!type && <FileText />}
+            <span>
+              {f.name}
+              <small>
+                {size(f.bytes)}
+                {f.unscanned && ' · Unscanned'}
+              </small>
+            </span>
+            <Download size={16} />
           </a>
-          <Download size={16} />
-        </>
-      )}
-    </div>
-  ))
+        )}
+      </div>
+    )
+  })
 }
-function Preview({ f }) {
-  const [url, set] = useState()
+
+// Private filenames come from another member. Check the decrypted bytes too,
+// and only ever display a supported raster format inside an image element.
+async function rasterURL(file, type, signal) {
+  let blob
+  if (file.unlock) blob = await file.unlock(signal)
+  else {
+    const res = await fetch('/api/files/' + file.id, { signal })
+    if (!res.ok) throw Error()
+    blob = await res.blob()
+  }
+  const header = String.fromCharCode(
+    ...new Uint8Array(await blob.slice(0, 12).arrayBuffer()),
+  )
+  const valid = {
+    'image/png': header.startsWith('\x89PNG\r\n\x1a\n'),
+    'image/jpeg': header.startsWith('\xff\xd8\xff'),
+    'image/gif': /^GIF8[79]a/.test(header),
+    'image/webp': header.startsWith('RIFF') && header.slice(8) === 'WEBP',
+  }
+  if (!valid[type] || signal.aborted) throw Error()
+  return URL.createObjectURL(blob.slice(0, blob.size, type))
+}
+function Preview({ file, type }) {
+  const frame = useRef(),
+    dialog = useRef()
+  const [src, setSrc] = useState()
+  const [expanded, expand] = useState(false)
   React.useEffect(() => {
-    let href,
-      live = true
-    fetch('/api/files/' + f.id)
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((b) => {
-        if (live && b) {
-          href = URL.createObjectURL(b.slice(0, b.size, f.mime))
-          set(href)
-        }
-      })
-      .catch(() => {})
+    const controller = new AbortController()
+    let url
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return
+        observer.disconnect()
+        rasterURL(file, type, controller.signal)
+          .then((href) => {
+            if (controller.signal.aborted) return URL.revokeObjectURL(href)
+            url = href
+            setSrc(href)
+          })
+          .catch(() => {
+            if (!controller.signal.aborted) setSrc(null)
+          })
+      },
+      { rootMargin: '300px' },
+    )
+    observer.observe(frame.current)
     return () => {
-      live = false
-      if (href) URL.revokeObjectURL(href)
+      observer.disconnect()
+      controller.abort()
+      if (url) URL.revokeObjectURL(url)
     }
-  }, [f.id])
-  return url ? <img src={url} alt="Image preview" /> : <FileText />
+  }, [file.id, type])
+  return (
+    <>
+      <div className="photo-frame" ref={frame}>
+        {src ? (
+          <button
+            className="photo"
+            aria-label={'Enlarge ' + file.name}
+            onClick={() => {
+              expand(true)
+              dialog.current.showModal()
+            }}
+          >
+            <img
+              src={src}
+              alt={file.name}
+              decoding="async"
+              onError={() => setSrc(null)}
+            />
+          </button>
+        ) : (
+          <small>
+            {src === null ? 'Preview unavailable' : 'Loading image…'}
+          </small>
+        )}
+      </div>
+      <dialog
+        className="photo-viewer"
+        ref={dialog}
+        aria-label="Image preview"
+        onClose={() => expand(false)}
+        onClick={(e) => {
+          if (e.target === dialog.current) dialog.current.close()
+        }}
+      >
+        <header>
+          <strong className="clip">{file.name}</strong>
+          <button
+            aria-label="Close preview"
+            onClick={() => dialog.current.close()}
+          >
+            <X />
+          </button>
+        </header>
+        {expanded && src && <img src={src} alt={file.name} />}
+      </dialog>
+    </>
+  )
 }
 export function Composer({
   user,
